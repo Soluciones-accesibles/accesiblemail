@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accesiblemail</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+:root{
+  --fondo:#ffffff; --texto:#111111; --suave:#555555; --borde:#8a8a8a;
+  --acento:#0b4fa3; --acento-texto:#ffffff; --sel:#dce8f8; --foco:#d35400;
+  --panel:#f4f6f9; --error:#a01818;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --fondo:#141414; --texto:#f2f2f2; --suave:#bdbdbd; --borde:#7a7a7a;
+    --acento:#7fb2ff; --acento-texto:#0b0b0b; --sel:#23395c; --foco:#ffb066;
+    --panel:#1f2329; --error:#ff8a8a;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fondo);color:var(--texto);font:18px/1.5 system-ui,"Segoe UI",Arial,sans-serif}
+a{color:var(--acento)}
+:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+.saltar{position:absolute;left:-9999px}
+.saltar:focus{left:8px;top:8px;background:var(--fondo);padding:6px;z-index:10}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+header{padding:12px 16px;border-bottom:2px solid var(--borde);background:var(--panel)}
+h1{margin:0;font-size:1.5rem}
+#cuenta{margin:4px 0;color:var(--suave)}
+.barra{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--acento);color:var(--acento-texto);border:2px solid var(--acento);border-radius:6px;padding:6px 12px;cursor:pointer}
+button.sec{background:transparent;color:var(--texto);border-color:var(--borde)}
+input,textarea{background:var(--fondo);border:2px solid var(--borde);border-radius:6px;padding:6px 8px;width:100%}
+textarea{min-height:14em}
+#estado{padding:6px 16px;min-height:2em;color:var(--suave);border-bottom:1px solid var(--borde)}
+#app{display:grid;grid-template-columns:220px 1fr;gap:0}
+@media (max-width:800px){#app{grid-template-columns:1fr}}
+nav{padding:12px 16px;border-right:1px solid var(--borde)}
+nav ul{list-style:none;margin:0;padding:0}
+nav li{margin:4px 0}
+nav button{width:100%;text-align:left}
+nav button[aria-current="true"]{outline:3px solid var(--foco)}
+main{padding:12px 16px;min-width:0}
+#formBuscar{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+#formBuscar label{white-space:nowrap}
+#lista{border:2px solid var(--borde);border-radius:6px;max-height:50vh;overflow:auto}
+.opcion{padding:8px 10px;border-bottom:1px solid var(--borde);cursor:pointer}
+.opcion[aria-selected="true"]{background:var(--sel)}
+.opcion.noleido{font-weight:700}
+.opcion .fecha{color:var(--suave);font-weight:400}
+#lector{margin-top:16px;border-top:2px solid var(--borde);padding-top:8px}
+#cabeceras p{margin:2px 0}
+#cuerpo{background:var(--panel);padding:12px;border-radius:6px;overflow-wrap:anywhere}
+#cuerpo .texto{white-space:pre-wrap}
+dialog{border:2px solid var(--borde);border-radius:8px;background:var(--fondo);color:var(--texto);width:min(760px,95vw);max-height:92vh;overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.campo{margin:8px 0;position:relative}
+.campo label{display:block;font-weight:600}
+.sugerencias{list-style:none;margin:0;padding:0;border:2px solid var(--borde);border-top:0;background:var(--fondo);max-height:14em;overflow:auto}
+.sugerencias li{padding:4px 8px}
+.sugerencias li[aria-selected="true"]{background:var(--sel)}
+.error{color:var(--error)}
+#guia ol li{margin-bottom:8px}
+section.caja{max-width:900px;padding:16px}
+</style>
+</head>
+<body>
+<a class="saltar" href="#lista">Ir a la lista de mensajes</a>
+<header>
+  <h1>Accesiblemail</h1>
+  <p id="cuenta">Sin sesión iniciada</p>
+  <div class="barra" id="barraPrincipal" hidden>
+    <button id="btnRedactar" type="button">Redactar (N)</button>
+    <button id="btnActualizar" type="button" class="sec">Actualizar (A)</button>
+    <button id="btnAyuda" type="button" class="sec">Atajos de teclado (?)</button>
+    <button id="btnAjustes" type="button" class="sec">Ajustes</button>
+    <button id="btnSalir" type="button" class="sec">Cerrar sesión</button>
+  </div>
+</header>
+<div id="estado" role="status" aria-live="polite"></div>
+
+<!-- ============ PANTALLA DE INICIO ============ -->
+<section id="inicio" class="caja" aria-labelledby="tituloInicio">
+  <h2 id="tituloInicio">Iniciar sesión</h2>
+  <p id="msgInicio">Pulsa el botón para entrar con tu cuenta de Google.</p>
+  <button id="btnEntrar" type="button">Entrar con Google</button>
+
+  <h3>ID de cliente de Google</h3>
+  <p>Este código se obtiene una sola vez en Google Cloud (ver la guía más abajo). Si ya está guardado, no hace falta tocarlo.</p>
+  <div class="campo">
+    <label for="inpCliente">ID de cliente (termina en .apps.googleusercontent.com)</label>
+    <input id="inpCliente" type="text" autocomplete="off" spellcheck="false">
+  </div>
+  <button id="btnGuardarCliente" type="button" class="sec">Guardar ID de cliente</button>
+
+  <div id="guia">
+    <h3>Guía de configuración en Google Cloud (se hace una sola vez)</h3>
+    <p>Antes de empezar: la app tiene que estar publicada en una dirección web (por ejemplo GitHub Pages). Abrir el archivo directamente desde la carpeta sirve para leer esta guía, pero Google no permite iniciar sesión desde ahí.</p>
+    <h4>Paso 1. Crear el proyecto</h4>
+    <ol>
+      <li>Entra a console.cloud.google.com con tu cuenta de Gmail y acepta las condiciones si las pide.</li>
+      <li>Busca el botón del selector de proyectos (cerca del inicio de la página; suele decir «Seleccionar un proyecto») y elige «Proyecto nuevo».</li>
+      <li>Ponle de nombre «Accesiblemail», deja la organización como está y pulsa «Crear». Espera unos segundos y asegúrate de que quede seleccionado.</li>
+    </ol>
+    <h4>Paso 2. Activar las dos interfaces que usa la app</h4>
+    <ol>
+      <li>En el cuadro de búsqueda de la consola escribe «Gmail API», abre el resultado y pulsa «Habilitar».</li>
+      <li>Repite con «People API» (son los contactos de Google) y pulsa «Habilitar».</li>
+    </ol>
+    <h4>Paso 3. Pantalla de permisos (Google Auth Platform)</h4>
+    <ol>
+      <li>Busca «Google Auth Platform» (en algunas versiones se llama «Pantalla de consentimiento de OAuth») y pulsa «Comenzar».</li>
+      <li>Nombre de la app: Accesiblemail. Correo de asistencia: tu Gmail. Siguiente.</li>
+      <li>Público o Audiencia: elige «Externo». Siguiente.</li>
+      <li>Información de contacto: tu Gmail. Acepta la política de datos de usuario y pulsa «Crear».</li>
+      <li>Ve a la sección «Público» o «Audiencia», busca «Usuarios de prueba» y agrega tu Gmail. Más adelante podrás agregar aquí la cuenta del colegio y a otras personas (hasta 100).</li>
+    </ol>
+    <h4>Paso 4. Crear el ID de cliente</h4>
+    <ol>
+      <li>Ve a la sección «Clientes» y pulsa «Crear cliente».</li>
+      <li>Tipo de aplicación: «Aplicación web». Nombre: Accesiblemail web.</li>
+      <li>En «Orígenes autorizados de JavaScript» pulsa «Agregar URI» y escribe la dirección de la página sin carpetas, por ejemplo: https://soluciones-accesibles.github.io</li>
+      <li>No hace falta llenar «URI de redireccionamiento». Pulsa «Crear».</li>
+      <li>Aparecerá el «ID de cliente». Cópialo y pégalo en el campo de arriba de esta página. (No necesitas el «secreto del cliente».)</li>
+    </ol>
+    <h4>Paso 5. Primer inicio de sesión</h4>
+    <ol>
+      <li>Pulsa «Entrar con Google». Se abre una ventana emergente de Google; si el navegador la bloquea, permite las ventanas emergentes para esta página.</li>
+      <li>Google mostrará el aviso «Google no verificó esta app». Es normal porque la app es tuya: pulsa «Continuar».</li>
+      <li>Muy importante: en la lista de permisos, marca todas las casillas (o «Seleccionar todo»). Si falta el permiso de Gmail o de contactos, la app te avisará.</li>
+    </ol>
+  </div>
+</section>
+
+<!-- ============ APLICACIÓN ============ -->
+<div id="app" hidden>
+  <nav aria-labelledby="tituloCarpetas">
+    <h2 id="tituloCarpetas">Carpetas</h2>
+    <ul id="carpetas"></ul>
+  </nav>
+  <main>
+    <form id="formBuscar" role="search">
+      <label for="buscar">Buscar (/)</label>
+      <input id="buscar" type="search" autocomplete="off" placeholder="Ej.: de:juan adjunto">
+      <button type="submit">Buscar</button>
+    </form>
+    <section aria-labelledby="tituloLista">
+      <h2 id="tituloLista">Recibidos</h2>
+      <div id="lista" role="listbox" aria-labelledby="tituloLista"></div>
+      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar más mensajes</button></div>
+    </section>
+    <section id="lector" aria-labelledby="tituloMensaje" hidden>
+      <h2 id="tituloMensaje" tabindex="-1"></h2>
+      <div id="cabeceras"></div>
+      <div class="barra">
+        <button type="button" data-accion="responder">Responder (R)</button>
+        <button type="button" data-accion="todos">Responder a todos (T)</button>
+        <button type="button" data-accion="reenviar">Reenviar (F)</button>
+        <button type="button" data-accion="archivar" class="sec">Archivar (E)</button>
+        <button type="button" data-accion="noleido" class="sec">Marcar como no leído (U)</button>
+        <button type="button" data-accion="destacar" class="sec" id="btnDestacar">Destacar (S)</button>
+        <button type="button" data-accion="papelera" class="sec">Papelera (Supr)</button>
+        <button type="button" id="btnFormato" class="sec" hidden>Ver versión HTML</button>
+        <button type="button" id="btnVolver" class="sec">Volver a la lista (Esc)</button>
+      </div>
+      <div id="zonaAdjuntos" hidden>
+        <h3 id="tituloAdjuntos">Adjuntos</h3>
+        <ul id="adjuntos"></ul>
+      </div>
+      <h3>Contenido</h3>
+      <div id="cuerpo"></div>
+    </section>
+  </main>
+</div>
+
+<!-- ============ REDACTAR ============ -->
+<dialog id="dlgRedactar" aria-labelledby="tituloRedactar">
+  <form id="formRedactar" method="dialog" novalidate>
+    <h2 id="tituloRedactar">Mensaje nuevo</h2>
+    <div class="campo">
+      <label for="inpPara">Para</label>
+      <input id="inpPara" type="text" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="campo">
+      <label for="inpCc">CC</label>
+      <input id="inpCc" type="text" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="campo">
+      <label for="inpCco">CCO (copia oculta)</label>
+      <input id="inpCco" type="text" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="campo">
+      <label for="inpAsunto">Asunto</label>
+      <input id="inpAsunto" type="text" autocomplete="off">
+    </div>
+    <div class="campo">
+      <label for="txtCuerpo">Mensaje</label>
+      <textarea id="txtCuerpo"></textarea>
+    </div>
+    <div class="campo">
+      <label for="inpArchivos">Adjuntar archivos</label>
+      <input id="inpArchivos" type="file" multiple>
+    </div>
+    <h3 id="tituloListaAdj">Archivos adjuntos: ninguno</h3>
+    <ul id="listaAdjRedactar" aria-labelledby="tituloListaAdj"></ul>
+    <p id="errRedactar" class="error" role="alert"></p>
+    <div class="barra">
+      <button id="btnEnviar" type="button">Enviar (Control+Intro)</button>
+      <button id="btnCancelar" type="button" class="sec">Descartar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- ============ AYUDA ============ -->
+<dialog id="dlgAyuda" aria-labelledby="tituloAyuda">
+  <h2 id="tituloAyuda">Atajos de teclado</h2>
+  <p>Funcionan cuando estás en la lista de mensajes (NVDA entra solo en modo foco al llegar a la lista). En el mensaje abierto usa los botones, o pulsa NVDA+Espacio para pasar a modo foco y usar las letras.</p>
+  <h3>En la lista</h3>
+  <ul>
+    <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
+    <li>Intro u O: abrir el mensaje.</li>
+    <li>N: redactar mensaje nuevo.</li>
+    <li>R: responder. T: responder a todos. F: reenviar.</li>
+    <li>E: archivar. Supr: enviar a la papelera.</li>
+    <li>U: marcar como leído o no leído. S: destacar o quitar destacado.</li>
+    <li>/: ir a buscar. C: ir a las carpetas. A: actualizar.</li>
+    <li>?: esta ayuda.</li>
+  </ul>
+  <h3>En el mensaje abierto</h3>
+  <ul><li>Escape: volver a la lista.</li></ul>
+  <h3>Al redactar</h3>
+  <ul>
+    <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo: aparecen sugerencias de tus contactos. Flechas para elegir, Intro para insertar, Escape para cerrarlas.</li>
+    <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
+  </ul>
+  <h3>Búsqueda</h3>
+  <p>Acepta la misma sintaxis de Gmail, por ejemplo: de:maria, para:juan, asunto:informe, has:attachment, is:unread, after:2026/12/01.</p>
+  <button type="button" id="btnCerrarAyuda">Cerrar</button>
+</dialog>
+
+<script>
+"use strict";
+/* ===================== CONFIGURACIÓN ===================== */
+// Si pegas aquí tu ID de cliente, las personas con quienes compartas la app no tendrán que escribirlo.
+const ID_CLIENTE_PREDETERMINADO = "";
+const PERMISOS = [
+  "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/contacts.readonly",
+  "https://www.googleapis.com/auth/contacts.other.readonly"
+];
+const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
+const POR_PAGINA = 25;
+const LIMITE_ADJUNTOS = 24 * 1024 * 1024;
+
+/* ===================== ESTADO ===================== */
+let clienteToken = null;
+let token = null;            // {valor, vence}
+let miCorreo = "";
+let contactos = [];          // {nombre, correo, clave}
+let etiquetas = {};          // id -> nombre visible
+let carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
+let siguientePagina = null;
+let mensajes = [];           // resumen de la lista
+let abierto = null;          // mensaje completo abierto
+let redaccion = null;        // datos de respuesta/reenvío
+let adjuntosNuevos = [];     // File[]
+
+const $ = id => document.getElementById(id);
+
+/* ===================== ANUNCIOS ===================== */
+function anunciar(texto){
+  const e = $("estado");
+  e.textContent = "";
+  setTimeout(() => { e.textContent = texto; }, 50);
+}
+function errorTexto(err){
+  return err && err.message ? err.message : String(err);
+}
+
+/* ===================== AUTENTICACIÓN ===================== */
+function idCliente(){
+  try { return localStorage.getItem("idCliente") || ID_CLIENTE_PREDETERMINADO; }
+  catch(e){ return ID_CLIENTE_PREDETERMINADO; }
+}
+
+function esperarGoogle(){
+  return new Promise((ok, mal) => {
+    let n = 0;
+    const t = setInterval(() => {
+      if (window.google && google.accounts && google.accounts.oauth2){ clearInterval(t); ok(); }
+      else if (++n > 100){ clearInterval(t); mal(new Error("No se pudo cargar el inicio de sesión de Google. Revisa tu conexión.")); }
+    }, 100);
+  });
+}
+
+async function prepararCliente(){
+  const id = idCliente();
+  $("inpCliente").value = id;
+  if (!id){ $("msgInicio").textContent = "Primero guarda tu ID de cliente de Google (ver la guía más abajo)."; return; }
+  if (location.protocol === "file:"){
+    $("msgInicio").textContent = "Estás abriendo el archivo desde la computadora. Para iniciar sesión, la app debe abrirse desde su dirección web (por ejemplo GitHub Pages).";
+    return;
+  }
+  await esperarGoogle();
+  clienteToken = google.accounts.oauth2.initTokenClient({
+    client_id: id,
+    scope: PERMISOS.join(" "),
+    callback: recibirToken,
+    error_callback: e => anunciar("No se completó el inicio de sesión: " + (e && e.type === "popup_closed" ? "se cerró la ventana de Google." : (e && e.message) || "error desconocido."))
+  });
+}
+
+function recibirToken(resp){
+  if (resp.error){ anunciar("Google rechazó el inicio de sesión: " + resp.error); return; }
+  if (!google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[0])){
+    anunciar("Falta el permiso de Gmail. Vuelve a entrar y marca todas las casillas de permisos.");
+    return;
+  }
+  const sinContactos = !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[1]);
+  token = {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000};
+  try { sessionStorage.setItem("token", JSON.stringify(token)); } catch(e){}
+  arrancar(sinContactos);
+}
+
+function entrar(){
+  if ($("btnEntrar").textContent === "Volver al correo" && token && Date.now() < token.vence){
+    $("tituloInicio").textContent = "Iniciar sesión"; $("btnEntrar").textContent = "Entrar con Google";
+    $("inicio").hidden = true; $("app").hidden = false;
+    seleccionar(indiceActual(), true);
+    return;
+  }
+  if (!clienteToken){ prepararCliente().then(() => clienteToken && clienteToken.requestAccessToken({prompt: ""})).catch(e => anunciar(errorTexto(e))); return; }
+  clienteToken.requestAccessToken({prompt: ""});
+}
+
+function sesionVencida(){
+  token = null;
+  try { sessionStorage.removeItem("token"); } catch(e){}
+  $("app").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
+  $("msgInicio").textContent = "La sesión de Google venció (dura una hora). Pulsa Entrar con Google para continuar.";
+  $("btnEntrar").focus();
+  anunciar("La sesión venció. Pulsa Entrar con Google para continuar.");
+}
+
+function salir(){
+  if (token && window.google) google.accounts.oauth2.revoke(token.valor, () => {});
+  token = null;
+  try { sessionStorage.removeItem("token"); } catch(e){}
+  $("app").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
+  $("cuenta").textContent = "Sin sesión iniciada";
+  $("msgInicio").textContent = "Sesión cerrada.";
+  $("btnEntrar").focus();
+  anunciar("Sesión cerrada.");
+}
+
+/* ===================== API ===================== */
+async function api(ruta, opciones = {}){
+  if (!token || Date.now() > token.vence){ sesionVencida(); throw new Error("La sesión venció."); }
+  const url = ruta.startsWith("http") ? ruta : GMAIL + ruta;
+  const cab = Object.assign({Authorization: "Bearer " + token.valor}, opciones.headers || {});
+  if (opciones.json){ cab["Content-Type"] = "application/json"; opciones.body = JSON.stringify(opciones.json); }
+  const r = await fetch(url, {method: opciones.method || "GET", headers: cab, body: opciones.body});
+  if (r.status === 401){ sesionVencida(); throw new Error("La sesión venció."); }
+  if (!r.ok){
+    let detalle = r.status + "";
+    try { const j = await r.json(); detalle = (j.error && j.error.message) || detalle; } catch(e){}
+    throw new Error("Error del servidor: " + detalle);
+  }
+  return r.status === 204 ? null : r.json();
+}
+
+/* ===================== UTILIDADES DE TEXTO Y BYTES ===================== */
+function b64urlABytes(s){
+  s = s.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function bytesAB64(u){
+  let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function textoAB64(t){ return bytesAB64(new TextEncoder().encode(t)); }
+function cortar76(s){ return s.replace(/.{1,76}/g, "$&\r\n"); }
+function codificarCabecera(t){
+  return /^[\x20-\x7e]*$/.test(t) ? t : "=?UTF-8?B?" + textoAB64(t) + "?=";
+}
+function sinAcentos(t){ return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function tamano(b){
+  if (b < 1024) return b + " bytes";
+  if (b < 1048576) return Math.round(b / 1024) + " KB";
+  return (b / 1048576).toFixed(1).replace(".", ",") + " MB";
+}
+function cabecera(msg, nombre){
+  const h = (msg.payload && msg.payload.headers || []).find(x => x.name.toLowerCase() === nombre.toLowerCase());
+  return h ? h.value : "";
+}
+function fechaCorta(ms){
+  const d = new Date(ms), hoy = new Date();
+  if (d.toDateString() === hoy.toDateString()) return d.toLocaleTimeString("es-PE", {hour: "numeric", minute: "2-digit"});
+  const opc = {day: "numeric", month: "short"};
+  if (d.getFullYear() !== hoy.getFullYear()) opc.year = "numeric";
+  return d.toLocaleDateString("es-PE", opc);
+}
+function fechaLarga(ms){
+  return new Date(ms).toLocaleString("es-PE", {weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit"});
+}
+
+/* Direcciones: "Nombre <correo>, otro@x.com" */
+function separarDirecciones(texto){
+  const partes = []; let actual = "", comillas = false, angulo = false;
+  for (const c of texto){
+    if (c === '"') comillas = !comillas;
+    if (c === "<") angulo = true;
+    if (c === ">") angulo = false;
+    if ((c === "," || c === ";") && !comillas && !angulo){ partes.push(actual); actual = ""; }
+    else actual += c;
+  }
+  partes.push(actual);
+  return partes.map(p => p.trim()).filter(Boolean).map(p => {
+    const m = p.match(/^(.*)<([^>]+)>\s*$/);
+    if (m) return {nombre: m[1].trim().replace(/^"|"$/g, ""), correo: m[2].trim()};
+    return {nombre: "", correo: p};
+  });
+}
+function nombreVisible(dir){
+  const d = separarDirecciones(dir)[0];
+  if (!d) return dir || "(desconocido)";
+  return d.nombre || d.correo;
+}
+function formatearDireccion(d){
+  if (!d.nombre) return d.correo;
+  const n = /^[\x20-\x7e]*$/.test(d.nombre) ? '"' + d.nombre.replace(/"/g, "") + '"' : codificarCabecera(d.nombre);
+  return n + " <" + d.correo + ">";
+}
+function correoValido(c){ return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(c); }
+
+/* ===================== ARRANQUE ===================== */
+async function arrancar(sinContactos){
+  $("inicio").hidden = true; $("app").hidden = false; $("barraPrincipal").hidden = false;
+  anunciar("Conectando con Gmail…");
+  try {
+    const perfil = await api("profile");
+    miCorreo = perfil.emailAddress;
+    $("cuenta").textContent = "Cuenta: " + miCorreo;
+    await cargarCarpetas();
+    await abrirCarpeta(carpetaActual, true);
+    if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; no habrá sugerencias al escribir direcciones.");
+    else cargarContactos();
+  } catch(e){ if (token) anunciar(errorTexto(e)); }
+}
+
+/* ===================== CARPETAS ===================== */
+const SISTEMA = [
+  ["INBOX", "Recibidos"], ["STARRED", "Destacados"], ["IMPORTANT", "Importantes"],
+  ["SENT", "Enviados"], ["DRAFT", "Borradores"], ["SPAM", "Spam"], ["TRASH", "Papelera"], ["", "Todos los mensajes"]
+];
+async function cargarCarpetas(){
+  const r = await api("labels");
+  const ul = $("carpetas"); ul.innerHTML = "";
+  etiquetas = {};
+  SISTEMA.forEach(([id, n]) => etiquetas[id] = n);
+  const propias = (r.labels || []).filter(l => l.type === "user").sort((a, b) => a.name.localeCompare(b.name, "es"));
+  propias.forEach(l => etiquetas[l.id] = l.name);
+  let noLeidos = 0;
+  try { const inbox = await api("labels/INBOX"); noLeidos = inbox.messagesUnread || 0; } catch(e){}
+  const todas = SISTEMA.concat(propias.map(l => [l.id, l.name]));
+  for (const [id, nombre] of todas){
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "sec"; b.dataset.id = id; b.dataset.nombre = nombre;
+    b.textContent = (id === "INBOX" && noLeidos) ? nombre + " (" + noLeidos + " sin leer)" : nombre;
+    b.addEventListener("click", () => abrirCarpeta({id, nombre, q: ""}, true));
+    li.appendChild(b); ul.appendChild(li);
+  }
+  marcarCarpeta();
+}
+function marcarCarpeta(){
+  document.querySelectorAll("#carpetas button").forEach(b => {
+    if (b.dataset.id === carpetaActual.id && !carpetaActual.q) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  });
+}
+
+/* ===================== LISTA DE MENSAJES ===================== */
+async function abrirCarpeta(carpeta, enfocar){
+  carpetaActual = carpeta;
+  siguientePagina = null; mensajes = [];
+  $("lista").innerHTML = "";
+  $("lector").hidden = true; abierto = null;
+  $("tituloLista").textContent = carpeta.q ? "Resultados de: " + carpeta.q : carpeta.nombre;
+  marcarCarpeta();
+  await cargarPagina(enfocar);
+}
+
+async function cargarPagina(enfocar){
+  anunciar("Cargando mensajes…");
+  try {
+    const p = new URLSearchParams({maxResults: POR_PAGINA});
+    if (carpetaActual.q) p.set("q", carpetaActual.q);
+    else if (carpetaActual.id) p.set("labelIds", carpetaActual.id);
+    if (carpetaActual.id === "SPAM" || carpetaActual.id === "TRASH") p.set("includeSpamTrash", "true");
+    if (siguientePagina) p.set("pageToken", siguientePagina);
+    const r = await api("messages?" + p);
+    siguientePagina = r.nextPageToken || null;
+    const ids = (r.messages || []).map(m => m.id);
+    const meta = "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
+    const nuevos = await Promise.all(ids.map(id => api("messages/" + id + meta)));
+    const primeroNuevo = mensajes.length;
+    nuevos.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
+    $("btnMas").hidden = !siguientePagina;
+    const sinLeer = mensajes.filter(m => (m.labelIds || []).includes("UNREAD")).length;
+    if (!mensajes.length){
+      const vacio = document.createElement("div");
+      vacio.className = "opcion"; vacio.setAttribute("role", "option"); vacio.tabIndex = 0;
+      vacio.id = "vacio"; vacio.textContent = "No hay mensajes.";
+      $("lista").appendChild(vacio);
+      anunciar($("tituloLista").textContent + ": no hay mensajes.");
+      if (enfocar) vacio.focus();
+      return;
+    }
+    anunciar($("tituloLista").textContent + ": " + mensajes.length + " mensajes" + (siguientePagina ? " cargados" : "") + (sinLeer ? ", " + sinLeer + " sin leer." : "."));
+    if (enfocar) seleccionar(primeroNuevo === 0 ? 0 : primeroNuevo, true);
+  } catch(e){ if (token) anunciar(errorTexto(e)); }
+}
+
+function textoOpcion(m){
+  const l = m.labelIds || [];
+  const enviado = carpetaActual.id === "SENT" || carpetaActual.id === "DRAFT";
+  const quien = enviado ? "Para: " + nombreVisible(cabecera(m, "To")) : nombreVisible(cabecera(m, "From"));
+  const asunto = cabecera(m, "Subject") || "(sin asunto)";
+  let t = "";
+  if (l.includes("UNREAD")) t += "No leído. ";
+  if (l.includes("STARRED")) t += "Destacado. ";
+  t += quien + ". " + asunto + ". " + fechaCorta(Number(m.internalDate));
+  if (m.payload && /multipart\/mixed/i.test(m.payload.mimeType)) t += ". Con adjuntos";
+  return t;
+}
+function crearOpcion(m){
+  const d = document.createElement("div");
+  d.className = "opcion"; d.id = "m-" + m.id;
+  d.setAttribute("role", "option"); d.setAttribute("aria-selected", "false");
+  d.tabIndex = -1;
+  actualizarOpcion(d, m);
+  d.addEventListener("click", () => { seleccionar(mensajes.indexOf(m), true); abrirMensaje(m.id); });
+  return d;
+}
+function actualizarOpcion(d, m){
+  d.textContent = textoOpcion(m);
+  d.classList.toggle("noleido", (m.labelIds || []).includes("UNREAD"));
+}
+function opciones(){ return Array.from($("lista").querySelectorAll('[role="option"]')); }
+function indiceActual(){
+  const ops = opciones();
+  const i = ops.findIndex(o => o.getAttribute("aria-selected") === "true");
+  return i < 0 ? 0 : i;
+}
+function seleccionar(i, enfocar){
+  const ops = opciones();
+  if (!ops.length) return;
+  i = Math.max(0, Math.min(ops.length - 1, i));
+  ops.forEach((o, k) => { o.setAttribute("aria-selected", k === i ? "true" : "false"); o.tabIndex = k === i ? 0 : -1; });
+  if (enfocar){ ops[i].focus(); ops[i].scrollIntoView({block: "nearest"}); }
+}
+function mensajeSeleccionado(){
+  if (!mensajes.length) return null;
+  return mensajes[indiceActual()] || null;
+}
+function volverALista(){
+  $("lector").hidden = true;
+  const ops = opciones();
+  const i = abierto ? mensajes.findIndex(m => m.id === abierto.id) : indiceActual();
+  abierto = null;
+  if (ops.length) seleccionar(i < 0 ? indiceActual() : i, true);
+}
+
+/* ===================== LEER UN MENSAJE ===================== */
+function recorrerPartes(parte, salida){
+  const tipo = (parte.mimeType || "").toLowerCase();
+  const nombre = parte.filename;
+  if (nombre && parte.body && (parte.body.attachmentId || parte.body.data)){
+    salida.adjuntos.push({nombre, tipo, tam: parte.body.size || 0, attachmentId: parte.body.attachmentId, data: parte.body.data});
+  } else if (tipo === "text/plain" && parte.body && parte.body.data && !salida.texto){
+    salida.texto = decodificar(parte);
+  } else if (tipo === "text/html" && parte.body && parte.body.data && !salida.html){
+    salida.html = decodificar(parte);
+  }
+  (parte.parts || []).forEach(p => recorrerPartes(p, salida));
+}
+function decodificar(parte){
+  const ct = (parte.headers || []).find(h => h.name.toLowerCase() === "content-type");
+  const m = ct && ct.value.match(/charset="?([^";\s]+)/i);
+  const bytes = b64urlABytes(parte.body.data);
+  try { return new TextDecoder(m ? m[1] : "utf-8").decode(bytes); }
+  catch(e){ return new TextDecoder("utf-8").decode(bytes); }
+}
+
+function enlazarTexto(texto, destino){
+  const div = document.createElement("div"); div.className = "texto";
+  const re = /(https?:\/\/[^\s<>"]+)/g;
+  let ult = 0, m;
+  while ((m = re.exec(texto))){
+    div.appendChild(document.createTextNode(texto.slice(ult, m.index)));
+    const a = document.createElement("a");
+    a.href = m[1]; a.textContent = m[1]; a.target = "_blank"; a.rel = "noopener noreferrer";
+    div.appendChild(a);
+    ult = m.index + m[1].length;
+  }
+  div.appendChild(document.createTextNode(texto.slice(ult)));
+  destino.appendChild(div);
+}
+
+/* Convierte el HTML del correo en contenido seguro y sencillo (sin imágenes remotas, sin scripts, sin tablas de diseño). */
+function htmlSeguro(html, destino){
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const quitar = new Set(["SCRIPT", "STYLE", "HEAD", "TITLE", "NOSCRIPT", "TEMPLATE", "IFRAME", "OBJECT", "EMBED", "SVG", "FORM", "BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
+  const bloque = new Set(["P", "DIV", "UL", "OL", "LI", "BLOCKQUOTE", "PRE", "HR", "BR", "B", "STRONG", "I", "EM", "U"]);
+  const titulos = new Set(["H1", "H2", "H3", "H4", "H5", "H6"]);
+  const tabla = new Set(["TABLE", "TBODY", "THEAD", "TFOOT", "TR"]);
+  function recorrer(origen, dest){
+    for (const n of Array.from(origen.childNodes)){
+      if (n.nodeType === 3){ dest.appendChild(document.createTextNode(n.textContent)); continue; }
+      if (n.nodeType !== 1) continue;
+      const tag = n.tagName;
+      if (quitar.has(tag)) continue;
+      if (tag === "IMG"){
+        const alt = (n.getAttribute("alt") || "").trim();
+        if (alt) dest.appendChild(document.createTextNode(" [imagen: " + alt + "] "));
+        continue;
+      }
+      if (tag === "A"){
+        const href = n.getAttribute("href") || "";
+        if (/^(https?:|mailto:)/i.test(href)){
+          const a = document.createElement("a");
+          a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer";
+          recorrer(n, a);
+          if (!a.textContent.trim()) a.textContent = href;
+          dest.appendChild(a);
+        } else recorrer(n, dest);
+        continue;
+      }
+      let el;
+      if (bloque.has(tag)) el = document.createElement(tag);
+      else if (titulos.has(tag)){ el = document.createElement("p"); const s = document.createElement("strong"); el.appendChild(s); recorrer(n, s); dest.appendChild(el); continue; }
+      else if (tabla.has(tag)) el = document.createElement("div");
+      else if (tag === "TD" || tag === "TH"){ recorrer(n, dest); dest.appendChild(document.createTextNode(" ")); continue; }
+      else { recorrer(n, dest); continue; }
+      recorrer(n, el);
+      if (el.tagName === "DIV" && !el.textContent.trim() && !el.querySelector("a")) continue;
+      dest.appendChild(el);
+    }
+  }
+  recorrer(doc.body || doc.documentElement, destino);
+}
+
+let formatoHTML = false;
+function pintarCuerpo(){
+  const c = $("cuerpo"); c.innerHTML = "";
+  const {texto, html} = abierto.contenido;
+  if (formatoHTML && html) htmlSeguro(html, c);
+  else if (texto) enlazarTexto(texto, c);
+  else if (html) htmlSeguro(html, c);
+  else c.textContent = abierto.snippet || "(Mensaje sin texto)";
+  const ambos = !!(texto && html);
+  $("btnFormato").hidden = !ambos;
+  $("btnFormato").textContent = formatoHTML ? "Ver versión de texto" : "Ver versión HTML";
+}
+
+async function abrirMensaje(id){
+  anunciar("Abriendo mensaje…");
+  try {
+    const m = await api("messages/" + id + "?format=full");
+    const contenido = {texto: "", html: "", adjuntos: []};
+    recorrerPartes(m.payload, contenido);
+    m.contenido = contenido;
+    abierto = m; formatoHTML = false;
+    $("tituloMensaje").textContent = cabecera(m, "Subject") || "(sin asunto)";
+    const cab = $("cabeceras"); cab.innerHTML = "";
+    [["De", "From"], ["Para", "To"], ["CC", "Cc"], ["Responder a", "Reply-To"]].forEach(([etq, h]) => {
+      const v = cabecera(m, h);
+      if (v){ const p = document.createElement("p"); p.textContent = etq + ": " + v; cab.appendChild(p); }
+    });
+    const pf = document.createElement("p"); pf.textContent = "Fecha: " + fechaLarga(Number(m.internalDate)); cab.appendChild(pf);
+    // adjuntos
+    const ul = $("adjuntos"); ul.innerHTML = "";
+    $("zonaAdjuntos").hidden = !contenido.adjuntos.length;
+    $("tituloAdjuntos").textContent = "Adjuntos (" + contenido.adjuntos.length + ")";
+    contenido.adjuntos.forEach(a => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "sec";
+      b.textContent = "Descargar " + a.nombre + " (" + tamano(a.tam) + ")";
+      b.addEventListener("click", () => descargarAdjunto(m.id, a));
+      li.appendChild(b); ul.appendChild(li);
+    });
+    pintarCuerpo();
+    $("btnDestacar").textContent = (m.labelIds || []).includes("STARRED") ? "Quitar destacado (S)" : "Destacar (S)";
+    $("lector").hidden = false;
+    $("tituloMensaje").focus();
+    anunciar("");
+    if ((m.labelIds || []).includes("UNREAD")) cambiarEtiquetas(m.id, [], ["UNREAD"], true);
+  } catch(e){ if (token) anunciar(errorTexto(e)); }
+}
+
+async function obtenerBytesAdjunto(idMsg, a){
+  if (a.data) return b64urlABytes(a.data);
+  const r = await api("messages/" + idMsg + "/attachments/" + a.attachmentId);
+  return b64urlABytes(r.data);
+}
+async function descargarAdjunto(idMsg, a){
+  anunciar("Descargando " + a.nombre + "…");
+  try {
+    const bytes = await obtenerBytesAdjunto(idMsg, a);
+    const url = URL.createObjectURL(new Blob([bytes], {type: a.tipo || "application/octet-stream"}));
+    const enlace = document.createElement("a");
+    enlace.href = url; enlace.download = a.nombre;
+    document.body.appendChild(enlace); enlace.click(); enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    anunciar(a.nombre + " descargado. Búscalo en la carpeta de descargas.");
+  } catch(e){ if (token) anunciar("No se pudo descargar: " + errorTexto(e)); }
+}
+
+/* ===================== ACCIONES ===================== */
+async function cambiarEtiquetas(id, agregar, quitar, silencioso){
+  await api("messages/" + id + "/modify", {method: "POST", json: {addLabelIds: agregar, removeLabelIds: quitar}});
+  const m = mensajes.find(x => x.id === id);
+  if (m){
+    m.labelIds = (m.labelIds || []).filter(l => !quitar.includes(l)).concat(agregar);
+    const op = $("m-" + id); if (op) actualizarOpcion(op, m);
+  }
+  if (abierto && abierto.id === id) abierto.labelIds = (abierto.labelIds || []).filter(l => !quitar.includes(l)).concat(agregar);
+}
+function quitarDeLista(id, aviso){
+  const i = mensajes.findIndex(m => m.id === id);
+  if (i >= 0){ mensajes.splice(i, 1); const op = $("m-" + id); if (op) op.remove(); }
+  $("lector").hidden = true; abierto = null;
+  anunciar(aviso);
+  if (mensajes.length) seleccionar(Math.min(i, mensajes.length - 1), true);
+  else $("buscar").focus();
+}
+function objetivo(){ return abierto || mensajeSeleccionado(); }
+
+async function accion(nombre){
+  const m = objetivo();
+  if (!m && nombre !== "nuevo"){ anunciar("No hay ningún mensaje seleccionado."); return; }
+  try {
+    switch (nombre){
+      case "responder": return prepararRespuesta("responder");
+      case "todos": return prepararRespuesta("todos");
+      case "reenviar": return prepararRespuesta("reenviar");
+      case "archivar":
+        await cambiarEtiquetas(m.id, [], ["INBOX"], true);
+        if (carpetaActual.id === "INBOX" && !carpetaActual.q) quitarDeLista(m.id, "Mensaje archivado.");
+        else anunciar("Mensaje archivado.");
+        return;
+      case "papelera":
+        await api("messages/" + m.id + "/trash", {method: "POST"});
+        quitarDeLista(m.id, "Mensaje enviado a la papelera.");
+        return;
+      case "noleido": {
+        const noLeido = (m.labelIds || []).includes("UNREAD");
+        if (noLeido){ await cambiarEtiquetas(m.id, [], ["UNREAD"], true); anunciar("Marcado como leído."); }
+        else {
+          await cambiarEtiquetas(m.id, ["UNREAD"], [], true);
+          anunciar("Marcado como no leído.");
+          if (abierto) volverALista();
+        }
+        return;
+      }
+      case "destacar": {
+        const est = (m.labelIds || []).includes("STARRED");
+        if (est) await cambiarEtiquetas(m.id, [], ["STARRED"], true);
+        else await cambiarEtiquetas(m.id, ["STARRED"], [], true);
+        $("btnDestacar").textContent = est ? "Destacar (S)" : "Quitar destacado (S)";
+        anunciar(est ? "Se quitó el destacado." : "Mensaje destacado.");
+        return;
+      }
+    }
+  } catch(e){ if (token) anunciar(errorTexto(e)); }
+}
+
+/* ===================== REDACTAR, RESPONDER, REENVIAR ===================== */
+let focoAntesDeRedactar = null;
+function abrirRedaccion(datos){
+  focoAntesDeRedactar = document.activeElement;
+  redaccion = datos || {tipo: "nuevo"};
+  adjuntosNuevos = [];
+  $("tituloRedactar").textContent = {nuevo: "Mensaje nuevo", responder: "Responder", todos: "Responder a todos", reenviar: "Reenviar"}[redaccion.tipo];
+  $("inpPara").value = redaccion.para || "";
+  $("inpCc").value = redaccion.cc || "";
+  $("inpCco").value = "";
+  $("inpAsunto").value = redaccion.asunto || "";
+  $("txtCuerpo").value = redaccion.cuerpo || "";
+  $("inpArchivos").value = "";
+  $("errRedactar").textContent = "";
+  pintarAdjuntosRedaccion();
+  $("dlgRedactar").showModal();
+  if (redaccion.tipo === "reenviar" || !redaccion.para) $("inpPara").focus();
+  else { const t = $("txtCuerpo"); t.focus(); t.setSelectionRange(0, 0); t.scrollTop = 0; }
+}
+
+function citar(m){
+  const t = m.contenido.texto || (() => { const d = document.createElement("div"); htmlSeguro(m.contenido.html || "", d); return d.innerText || d.textContent; })();
+  return t.split(/\r?\n/).map(l => "> " + l).join("\n");
+}
+
+async function prepararRespuesta(tipo){
+  let m = abierto;
+  if (!m){
+    const sel = mensajeSeleccionado(); if (!sel) return;
+    anunciar("Preparando…");
+    m = await api("messages/" + sel.id + "?format=full");
+    const c = {texto: "", html: "", adjuntos: []}; recorrerPartes(m.payload, c); m.contenido = c;
+  }
+  const asuntoOrig = cabecera(m, "Subject");
+  const de = cabecera(m, "From");
+  const fecha = fechaLarga(Number(m.internalDate));
+  const idMensaje = cabecera(m, "Message-ID") || cabecera(m, "Message-Id");
+  const referencias = (cabecera(m, "References") + " " + idMensaje).trim();
+  const yo = miCorreo.toLowerCase();
+  if (tipo === "reenviar"){
+    const encabezado = "\n\n---------- Mensaje reenviado ----------\nDe: " + de + "\nFecha: " + fecha +
+      "\nAsunto: " + asuntoOrig + "\nPara: " + cabecera(m, "To") + (cabecera(m, "Cc") ? "\nCC: " + cabecera(m, "Cc") : "") + "\n\n";
+    const cuerpoOrig = m.contenido.texto || (() => { const d = document.createElement("div"); htmlSeguro(m.contenido.html || "", d); return d.textContent; })();
+    abrirRedaccion({
+      tipo, asunto: /^(fwd?|rv|reenv):/i.test(asuntoOrig) ? asuntoOrig : "Fwd: " + asuntoOrig,
+      cuerpo: encabezado + cuerpoOrig, idOriginal: m.id, adjuntosOriginales: m.contenido.adjuntos.slice()
+    });
+    return;
+  }
+  // Si el mensaje lo envié yo, responder va a los destinatarios originales
+  const enviadoPorMi = separarDirecciones(de).some(d => d.correo.toLowerCase() === yo);
+  let para = enviadoPorMi ? cabecera(m, "To") : (cabecera(m, "Reply-To") || de);
+  let cc = "";
+  if (tipo === "todos"){
+    const vistos = new Set([yo]);
+    const lista = d => d.filter(x => { const k = x.correo.toLowerCase(); if (vistos.has(k)) return false; vistos.add(k); return true; });
+    const p = lista(separarDirecciones(para).concat(enviadoPorMi ? [] : separarDirecciones(cabecera(m, "To"))));
+    const c = lista(separarDirecciones(cabecera(m, "Cc")));
+    para = p.map(formatearDireccionLegible).join(", ");
+    cc = c.map(formatearDireccionLegible).join(", ");
+  }
+  abrirRedaccion({
+    tipo, para: para ? para + ", " : "", cc: cc ? cc + ", " : "",
+    asunto: /^re:/i.test(asuntoOrig) ? asuntoOrig : "Re: " + asuntoOrig,
+    cuerpo: "\n\nEl " + fecha + ", " + de + " escribió:\n" + citar(m),
+    threadId: m.threadId, inReplyTo: idMensaje, references: referencias
+  });
+}
+function formatearDireccionLegible(d){ return d.nombre ? d.nombre + " <" + d.correo + ">" : d.correo; }
+
+function pintarAdjuntosRedaccion(){
+  const ul = $("listaAdjRedactar"); ul.innerHTML = "";
+  const orig = (redaccion && redaccion.adjuntosOriginales) || [];
+  orig.forEach((a, i) => {
+    const li = document.createElement("li");
+    li.appendChild(document.createTextNode(a.nombre + " (" + tamano(a.tam) + ", del mensaje original) "));
+    const b = document.createElement("button"); b.type = "button"; b.className = "sec";
+    b.textContent = "Quitar " + a.nombre;
+    b.addEventListener("click", () => { orig.splice(i, 1); pintarAdjuntosRedaccion(); anunciar("Se quitó " + a.nombre + "."); $("inpArchivos").focus(); });
+    li.appendChild(b); ul.appendChild(li);
+  });
+  adjuntosNuevos.forEach((f, i) => {
+    const li = document.createElement("li");
+    li.appendChild(document.createTextNode(f.name + " (" + tamano(f.size) + ") "));
+    const b = document.createElement("button"); b.type = "button"; b.className = "sec";
+    b.textContent = "Quitar " + f.name;
+    b.addEventListener("click", () => { adjuntosNuevos.splice(i, 1); pintarAdjuntosRedaccion(); anunciar("Se quitó " + f.name + "."); $("inpArchivos").focus(); });
+    li.appendChild(b); ul.appendChild(li);
+  });
+  const total = orig.length + adjuntosNuevos.length;
+  $("tituloListaAdj").textContent = "Archivos adjuntos: " + (total ? total : "ninguno");
+}
+
+function leerArchivo(f){
+  return new Promise((ok, mal) => {
+    const r = new FileReader();
+    r.onload = () => ok(new Uint8Array(r.result));
+    r.onerror = () => mal(new Error("No se pudo leer " + f.name));
+    r.readAsArrayBuffer(f);
+  });
+}
+
+function construirMime(c){
+  const lineas = [];
+  if (c.para.length) lineas.push("To: " + c.para.map(formatearDireccion).join(", "));
+  if (c.cc.length) lineas.push("Cc: " + c.cc.map(formatearDireccion).join(", "));
+  if (c.cco.length) lineas.push("Bcc: " + c.cco.map(formatearDireccion).join(", "));
+  lineas.push("Subject: " + codificarCabecera(c.asunto));
+  if (c.inReplyTo){ lineas.push("In-Reply-To: " + c.inReplyTo); lineas.push("References: " + c.references); }
+  lineas.push("MIME-Version: 1.0");
+  const cuerpo = cortar76(textoAB64(c.cuerpo.replace(/\r?\n/g, "\r\n")));
+  if (!c.adjuntos.length){
+    lineas.push("Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", cuerpo);
+    return lineas.join("\r\n");
+  }
+  const lim = "lim_" + Math.random().toString(36).slice(2);
+  lineas.push('Content-Type: multipart/mixed; boundary="' + lim + '"', "", "--" + lim,
+    "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", cuerpo);
+  for (const a of c.adjuntos){
+    const nom = codificarCabecera(a.nombre).replace(/"/g, "");
+    lineas.push("--" + lim,
+      'Content-Type: ' + (a.tipo || "application/octet-stream") + '; name="' + nom + '"',
+      'Content-Disposition: attachment; filename="' + nom + '"',
+      "Content-Transfer-Encoding: base64", "", cortar76(bytesAB64(a.bytes)));
+  }
+  lineas.push("--" + lim + "--", "");
+  return lineas.join("\r\n");
+}
+
+let enviando = false;
+async function enviar(){
+  if (enviando) return;
+  const err = $("errRedactar"); err.textContent = "";
+  const para = separarDirecciones($("inpPara").value);
+  const cc = separarDirecciones($("inpCc").value);
+  const cco = separarDirecciones($("inpCco").value);
+  const malas = para.concat(cc, cco).filter(d => !correoValido(d.correo));
+  if (!para.length && !cc.length && !cco.length){ err.textContent = "Falta al menos un destinatario."; $("inpPara").focus(); return; }
+  if (malas.length){ err.textContent = "Esta dirección no es válida: " + malas[0].correo; $("inpPara").focus(); return; }
+  const asunto = $("inpAsunto").value.trim();
+  if (!asunto && !confirm("El mensaje no tiene asunto. ¿Enviarlo de todos modos?")){ $("inpAsunto").focus(); return; }
+  enviando = true; $("btnEnviar").disabled = true;
+  anunciar("Enviando…");
+  try {
+    const adjuntos = [];
+    for (const a of ((redaccion && redaccion.adjuntosOriginales) || [])){
+      adjuntos.push({nombre: a.nombre, tipo: a.tipo, bytes: await obtenerBytesAdjunto(redaccion.idOriginal, a)});
+    }
+    for (const f of adjuntosNuevos) adjuntos.push({nombre: f.name, tipo: f.type, bytes: await leerArchivo(f)});
+    const total = adjuntos.reduce((s, a) => s + a.bytes.length, 0);
+    if (total > LIMITE_ADJUNTOS) throw new Error("Los adjuntos suman " + tamano(total) + "; Gmail acepta hasta 25 MB. Quita alguno o compártelo como enlace.");
+    const mime = construirMime({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos,
+      inReplyTo: redaccion.inReplyTo, references: redaccion.references});
+    const lim = "rel_" + Math.random().toString(36).slice(2);
+    const meta = redaccion.threadId ? {threadId: redaccion.threadId} : {};
+    const cuerpo = "--" + lim + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) +
+      "\r\n--" + lim + "\r\nContent-Type: message/rfc822\r\n\r\n" + mime + "\r\n--" + lim + "--";
+    await api("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
+      {method: "POST", headers: {"Content-Type": "multipart/related; boundary=" + lim}, body: cuerpo});
+    cerrarRedaccion(true);
+    anunciar("Mensaje enviado.");
+  } catch(e){
+    err.textContent = "No se envió: " + errorTexto(e);
+    anunciar("No se envió el mensaje.");
+  } finally { enviando = false; $("btnEnviar").disabled = false; }
+}
+
+function hayContenido(){
+  const t = $("txtCuerpo").value.trim();
+  if (adjuntosNuevos.length) return true;
+  if (redaccion.tipo === "nuevo" && ($("inpPara").value.trim() || $("inpAsunto").value.trim())) return true;
+  return !!(t && t !== (redaccion.cuerpo || "").trim());
+}
+function cerrarRedaccion(forzar){
+  if (!forzar && hayContenido() && !confirm("¿Descartar este mensaje?")) return false;
+  $("dlgRedactar").close();
+  cerrarSugerencias();
+  if (focoAntesDeRedactar && document.contains(focoAntesDeRedactar)) focoAntesDeRedactar.focus();
+  return true;
+}
+
+/* ===================== CONTACTOS Y SUGERENCIAS ===================== */
+async function cargarContactos(){
+  const lista = new Map();
+  const agregar = (p) => {
+    const nombre = (p.names && p.names[0] && p.names[0].displayName) || "";
+    (p.emailAddresses || []).forEach(e => {
+      const c = (e.value || "").trim(); if (!c) return;
+      const k = c.toLowerCase();
+      if (!lista.has(k) || (!lista.get(k).nombre && nombre)) lista.set(k, {nombre, correo: c, clave: sinAcentos(nombre + " " + c)});
+    });
+  };
+  try {
+    let pt = "";
+    do {
+      const r = await api("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses&pageSize=1000" + (pt ? "&pageToken=" + pt : ""));
+      (r.connections || []).forEach(agregar); pt = r.nextPageToken || "";
+    } while (pt);
+    pt = "";
+    do {
+      const r = await api("https://people.googleapis.com/v1/otherContacts?readMask=names,emailAddresses&pageSize=1000" + (pt ? "&pageToken=" + pt : ""));
+      (r.otherContacts || []).forEach(agregar); pt = r.nextPageToken || "";
+    } while (pt);
+  } catch(e){ /* sin contactos no es grave */ }
+  contactos = Array.from(lista.values()).sort((a, b) => (a.nombre || a.correo).localeCompare(b.nombre || b.correo, "es"));
+}
+
+let combo = null; // {input, ul, items, i}
+function tokenActual(input){
+  const v = input.value.slice(0, input.selectionStart);
+  const corte = Math.max(v.lastIndexOf(","), v.lastIndexOf(";"));
+  return {inicio: corte + 1, texto: v.slice(corte + 1).trim()};
+}
+function cerrarSugerencias(){
+  if (!combo) return;
+  combo.ul.remove();
+  combo.input.setAttribute("aria-expanded", "false");
+  combo.input.removeAttribute("aria-activedescendant");
+  combo = null;
+}
+function prepararCombo(input){
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  input.addEventListener("input", () => {
+    const t = tokenActual(input);
+    cerrarSugerencias();
+    if (t.texto.length < 2 || !contactos.length) return;
+    const q = sinAcentos(t.texto);
+    const items = contactos.filter(c => c.clave.includes(q)).slice(0, 8);
+    if (!items.length) return;
+    const ul = document.createElement("ul");
+    ul.className = "sugerencias"; ul.id = input.id + "-sug"; ul.setAttribute("role", "listbox");
+    ul.setAttribute("aria-label", "Sugerencias de contactos");
+    items.forEach((c, k) => {
+      const li = document.createElement("li");
+      li.id = input.id + "-sug-" + k; li.setAttribute("role", "option"); li.setAttribute("aria-selected", "false");
+      li.textContent = c.nombre ? c.nombre + " <" + c.correo + ">" : c.correo;
+      li.addEventListener("mousedown", ev => { ev.preventDefault(); elegirSugerencia(k); });
+      ul.appendChild(li);
+    });
+    input.parentNode.appendChild(ul);
+    input.setAttribute("aria-controls", ul.id);
+    input.setAttribute("aria-expanded", "true");
+    combo = {input, ul, items, i: -1};
+    anunciar(items.length + (items.length === 1 ? " sugerencia" : " sugerencias") + ". Usa las flechas.");
+  });
+  input.addEventListener("keydown", ev => {
+    if (!combo || combo.input !== input) return;
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp"){
+      ev.preventDefault();
+      const n = combo.items.length;
+      combo.i = ev.key === "ArrowDown" ? (combo.i + 1) % n : (combo.i - 1 + n) % n;
+      Array.from(combo.ul.children).forEach((li, k) => li.setAttribute("aria-selected", k === combo.i ? "true" : "false"));
+      input.setAttribute("aria-activedescendant", input.id + "-sug-" + combo.i);
+    } else if (ev.key === "Enter" && combo.i >= 0){
+      ev.preventDefault(); elegirSugerencia(combo.i);
+    } else if (ev.key === "Escape"){
+      ev.preventDefault(); ev.stopPropagation(); cerrarSugerencias();
+    }
+  });
+  input.addEventListener("blur", () => setTimeout(() => { if (combo && combo.input === input && document.activeElement !== input) cerrarSugerencias(); }, 150));
+}
+function elegirSugerencia(k){
+  const {input, items} = combo;
+  const c = items[k];
+  const t = tokenActual(input);
+  const antes = input.value.slice(0, t.inicio);
+  const despues = input.value.slice(input.selectionStart).replace(/^[^,;]*[,;]?\s*/, "");
+  const texto = (c.nombre ? c.nombre + " <" + c.correo + ">" : c.correo) + ", ";
+  input.value = (antes ? antes.replace(/\s*$/, " ") : "") + texto + despues;
+  const pos = ((antes ? antes.replace(/\s*$/, " ") : "") + texto).length;
+  input.setSelectionRange(pos, pos);
+  cerrarSugerencias();
+  anunciar("Agregado " + (c.nombre || c.correo) + ".");
+}
+
+/* ===================== TECLADO ===================== */
+function escribiendo(el){
+  return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+}
+function atajo(ev){
+  if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
+  const k = ev.key;
+  const mapa = {n: () => abrirRedaccion(), r: () => accion("responder"), t: () => accion("todos"), f: () => accion("reenviar"),
+    e: () => accion("archivar"), u: () => accion("noleido"), s: () => accion("destacar"), a: () => actualizar(),
+    c: () => { const b = document.querySelector('#carpetas button[aria-current="true"]') || document.querySelector("#carpetas button"); if (b) b.focus(); },
+    "/": () => $("buscar").focus(), "?": () => abrirAyuda()};
+  if (k === "Delete"){ accion("papelera"); return true; }
+  const f = mapa[k.toLowerCase()];
+  if (f){ f(); return true; }
+  return false;
+}
+
+$("lista").addEventListener("keydown", ev => {
+  const ops = opciones(); if (!ops.length) return;
+  let i = indiceActual();
+  switch (ev.key){
+    case "ArrowDown": i++; break;
+    case "ArrowUp": i--; break;
+    case "Home": i = 0; break;
+    case "End": i = ops.length - 1; break;
+    case "PageDown": i += 10; break;
+    case "PageUp": i -= 10; break;
+    case "Enter": case "o": case "O":
+      ev.preventDefault(); { const m = mensajeSeleccionado(); if (m) abrirMensaje(m.id); } return;
+    default:
+      if (atajo(ev)) ev.preventDefault();
+      return;
+  }
+  ev.preventDefault();
+  if (i >= ops.length && siguientePagina && ev.key === "ArrowDown"){ cargarPagina(true); return; }
+  seleccionar(i, true);
+});
+
+document.addEventListener("keydown", ev => {
+  if (document.querySelector("dialog[open]")) return;
+  if ($("app").hidden) return;
+  if (ev.target.closest && ev.target.closest("#lista")) return;
+  if (ev.key === "Escape" && !$("lector").hidden){ ev.preventDefault(); volverALista(); return; }
+  if (escribiendo(ev.target)) return;
+  if (atajo(ev)) ev.preventDefault();
+});
+
+/* ===================== OTROS BOTONES ===================== */
+function actualizar(){
+  cargarCarpetas().catch(() => {});
+  abrirCarpeta(carpetaActual, true);
+}
+function abrirAyuda(){ $("dlgAyuda").showModal(); $("btnCerrarAyuda").focus(); }
+
+$("btnEntrar").addEventListener("click", entrar);
+$("btnGuardarCliente").addEventListener("click", () => {
+  const v = $("inpCliente").value.trim();
+  if (v && !/\.apps\.googleusercontent\.com$/.test(v)){ anunciar("Ese código no parece un ID de cliente: debe terminar en .apps.googleusercontent.com"); return; }
+  try { localStorage.setItem("idCliente", v); } catch(e){}
+  clienteToken = null;
+  anunciar(v ? "ID de cliente guardado." : "ID de cliente borrado.");
+  prepararCliente().catch(e => anunciar(errorTexto(e)));
+});
+$("btnRedactar").addEventListener("click", () => abrirRedaccion());
+$("btnActualizar").addEventListener("click", actualizar);
+$("btnAyuda").addEventListener("click", abrirAyuda);
+$("btnCerrarAyuda").addEventListener("click", () => $("dlgAyuda").close());
+$("btnAjustes").addEventListener("click", () => {
+  $("app").hidden = true; $("inicio").hidden = false;
+  $("tituloInicio").textContent = "Ajustes";
+  $("msgInicio").textContent = "Ya iniciaste sesión. Para volver al correo pulsa Actualizar o cualquier carpeta.";
+  $("btnEntrar").textContent = "Volver al correo";
+  $("inpCliente").focus();
+});
+$("btnSalir").addEventListener("click", salir);
+$("btnMas").addEventListener("click", () => cargarPagina(true));
+$("btnVolver").addEventListener("click", volverALista);
+$("btnFormato").addEventListener("click", () => { formatoHTML = !formatoHTML; pintarCuerpo(); anunciar(formatoHTML ? "Mostrando versión HTML." : "Mostrando versión de texto."); });
+document.querySelectorAll("#lector [data-accion]").forEach(b => b.addEventListener("click", () => accion(b.dataset.accion)));
+$("formBuscar").addEventListener("submit", ev => {
+  ev.preventDefault();
+  const q = $("buscar").value.trim();
+  if (!q){ abrirCarpeta({id: "INBOX", nombre: "Recibidos", q: ""}, true); return; }
+  abrirCarpeta({id: "", nombre: "Búsqueda", q}, true);
+});
+$("inpArchivos").addEventListener("change", ev => {
+  const nuevos = Array.from(ev.target.files || []);
+  adjuntosNuevos.push(...nuevos);
+  ev.target.value = "";
+  pintarAdjuntosRedaccion();
+  anunciar(nuevos.length === 1 ? "Adjuntado " + nuevos[0].name + "." : "Adjuntados " + nuevos.length + " archivos.");
+});
+$("btnEnviar").addEventListener("click", enviar);
+$("btnCancelar").addEventListener("click", () => cerrarRedaccion(false));
+$("dlgRedactar").addEventListener("cancel", ev => { ev.preventDefault(); if (!combo) cerrarRedaccion(false); });
+$("dlgRedactar").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey){ ev.preventDefault(); enviar(); } });
+$("dlgAyuda").addEventListener("close", () => { const op = opciones()[indiceActual()]; if (op && !$("app").hidden) op.focus(); });
+["inpPara", "inpCc", "inpCco"].forEach(id => prepararCombo($(id)));
+
+/* ===================== INICIO ===================== */
+(function(){
+  try {
+    const t = JSON.parse(sessionStorage.getItem("token") || "null");
+    if (t && Date.now() < t.vence){ token = t; prepararCliente().catch(() => {}); arrancar(false); return; }
+  } catch(e){}
+  prepararCliente().catch(e => { $("msgInicio").textContent = errorTexto(e); });
+})();
+</script>
+</body>
+</html>
