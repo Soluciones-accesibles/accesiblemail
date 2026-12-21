@@ -776,8 +776,10 @@ function desmarcarTodos(){
 async function accionMarcados(tipo){
   const ids = mensajes.filter(m => marcados.has(m.id)).map(m => m.id);
   if (!ids.length) return;
-  const verbo = tipo === "papelera" ? "Enviar a la papelera" : "Archivar";
-  if (!confirm("¿" + verbo + " " + (ids.length === 1 ? "el mensaje marcado" : "los " + ids.length + " mensajes marcados") + "?")){ seleccionar(indiceActual(), true); return; }
+  const pregunta = tipo === "papelera"
+    ? (ids.length === 1 ? "¿Desea borrar el mensaje seleccionado?" : "¿Desea borrar los mensajes seleccionados?")
+    : "¿Archivar " + (ids.length === 1 ? "el mensaje marcado" : "los " + ids.length + " mensajes marcados") + "?";
+  if (!confirm(pregunta)){ seleccionar(indiceActual(), true); return; }
   anunciar("Procesando " + cantidad(ids.length) + "…");
   try {
     if (tipo === "papelera"){
