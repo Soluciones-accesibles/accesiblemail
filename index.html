@@ -150,7 +150,7 @@ section.caja{max-width:900px;padding:16px}
     <section aria-labelledby="tituloLista">
       <h2 id="tituloLista">Recibidos</h2>
       <div id="lista" role="listbox" aria-labelledby="tituloLista"></div>
-      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar más mensajes</button></div>
+      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar 50 mensajes más</button></div>
     </section>
     <section id="lector" aria-labelledby="tituloMensaje" hidden>
       <h2 id="tituloMensaje" tabindex="-1"></h2>
@@ -254,7 +254,7 @@ const PERMISOS = [
   "https://www.googleapis.com/auth/contacts.other.readonly"
 ];
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
-const POR_PAGINA = 25;
+const POR_PAGINA = 50;
 const LIMITE_ADJUNTOS = 24 * 1024 * 1024;
 
 /* ===================== ESTADO ===================== */
@@ -514,7 +514,12 @@ async function cargarPagina(enfocar){
     siguientePagina = r.nextPageToken || null;
     const ids = (r.messages || []).map(m => m.id);
     const meta = "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
-    const nuevos = await Promise.all(ids.map(id => api("messages/" + id + meta)));
+    // Se piden de 25 en 25 para no saturar el límite de Gmail.
+    const nuevos = [];
+    for (let k = 0; k < ids.length; k += 25){
+      const grupo = await Promise.all(ids.slice(k, k + 25).map(id => api("messages/" + id + meta)));
+      nuevos.push(...grupo);
+    }
     const primeroNuevo = mensajes.length;
     nuevos.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
     $("btnMas").hidden = !siguientePagina;
