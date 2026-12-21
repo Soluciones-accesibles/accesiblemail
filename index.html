@@ -89,6 +89,7 @@ button,input,textarea,#lista,dialog,.sugerencias{border-width:var(--grosor) !imp
 /* Barra de menús */
 #menubar{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 0;padding:0;list-style:none}
 #menubar > li{position:relative}
+#menuContextual{position:fixed}
 .menu{position:absolute;left:0;top:100%;z-index:20;min-width:16em;margin:2px 0 0;padding:4px;list-style:none;background:var(--fondo);border:var(--grosor) solid var(--borde);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .menu.derecha{left:auto;right:0}
 .menu li{margin:0}
@@ -212,6 +213,8 @@ section.caja{max-width:900px;padding:16px}
   </main>
 </div>
 
+<ul id="menuContextual" class="menu" role="menu" aria-label="Opciones" hidden></ul>
+
 <!-- ============ CONTACTOS ============ -->
 <section id="vistaContactos" class="caja" aria-labelledby="tituloContactos" hidden>
   <h2 id="tituloContactos" tabindex="-1">Contactos</h2>
@@ -302,6 +305,7 @@ section.caja{max-width:900px;padding:16px}
     <li>Con mensajes marcados, Supr los envía todos a la papelera y E los archiva todos; la app pide confirmación y basta con pulsar Intro.</li>
     <li>U: marcar como leído o no leído. S: destacar o quitar destacado.</li>
     <li>/: ir a buscar. C: ir a las carpetas. A: actualizar.</li>
+    <li>Tecla Aplicaciones o Shift+F10: menú de opciones del mensaje (abrir, responder, reenviar, archivar, papelera, marcar…).</li>
     <li>?: esta ayuda.</li>
   </ul>
   <h3>En el mensaje abierto</h3>
@@ -948,6 +952,7 @@ async function accion(nombre){
 /* ===================== REDACTAR, RESPONDER, REENVIAR ===================== */
 let focoAntesDeRedactar = null;
 function abrirRedaccion(datos){
+  $("estado").textContent = "";
   focoAntesDeRedactar = document.activeElement;
   redaccion = datos || {tipo: "nuevo"};
   adjuntosNuevos = [];
@@ -1844,6 +1849,134 @@ document.addEventListener("keydown", ev => {
   else if ((ev.key === "m" || ev.key === "M") && !(ev.target.closest && ev.target.closest("#dlgRedactar"))){ ev.preventDefault(); ev.stopPropagation(); irABarra(); }
 }, true);
 construirMenus();
+
+
+/* ===================== MENÚ CONTEXTUAL (tecla Aplicaciones o Shift+F10) ===================== */
+let anclaContextual = null;
+function opcionesContextoMensaje(){
+  const m = mensajeSeleccionado(); if (!m) return [];
+  const l = m.labelIds || [];
+  const n = marcados.size;
+  const marc = n ? " (" + (n === 1 ? "1 marcado" : n + " marcados") + ")" : "";
+  return [
+    {t: "Abrir", a: "Intro", f: () => abrirMensaje(m.id)},
+    {t: "Responder", a: "R", f: () => accion("responder")},
+    {t: "Responder a todos", a: "T", f: () => accion("todos")},
+    {t: "Reenviar", a: "F", f: () => accion("reenviar")},
+    "-",
+    {t: "Archivar" + marc, a: "E", f: () => accion("archivar")},
+    {t: "Enviar a la papelera" + marc, a: "Supr", f: () => accion("papelera")},
+    {t: l.includes("UNREAD") ? "Marcar como leído" : "Marcar como no leído", a: "U", f: () => accion("noleido")},
+    {t: l.includes("STARRED") ? "Quitar destacado" : "Destacar", a: "S", f: () => accion("destacar")},
+    "-",
+    {t: marcados.has(m.id) ? "Desmarcar este mensaje" : "Marcar este mensaje", a: "Espacio", f: () => alternarMarca()},
+    {t: "Marcar todos", a: "Ctrl+A", f: () => marcarTodos()},
+    ...(n ? [{t: "Quitar todas las marcas", a: "Esc", f: () => desmarcarTodos()}] : []),
+    "-",
+    {t: "Mensaje nuevo", a: "N", f: () => abrirRedaccion()}
+  ];
+}
+function opcionesContextoContacto(){
+  const p = contactoActual();
+  const n = marcasC.size;
+  const base = [{t: "Agregar contacto", a: "N", f: () => editarContacto(null)}];
+  if (!p) return base;
+  return [
+    {t: "Editar contacto", a: "Intro", f: () => editarContacto(p)},
+    {t: "Escribir un correo", a: "E", f: () => escribirAContacto()},
+    {t: n ? "Borrar los marcados (" + n + ")" : "Borrar contacto", a: "Supr", f: () => borrarContactos()},
+    "-",
+    {t: marcasC.has(p.resourceName) ? "Desmarcar contacto" : "Marcar contacto", a: "Espacio",
+      f: () => $("listaContactos").dispatchEvent(new KeyboardEvent("keydown", {key: " ", bubbles: true}))},
+    "-",
+    ...base
+  ];
+}
+function abrirContextual(items, ancla){
+  if (!items.length) return;
+  const ul = $("menuContextual"); ul.innerHTML = "";
+  items.forEach(it => {
+    const l = document.createElement("li"); l.setAttribute("role", "none");
+    if (it === "-"){ l.setAttribute("role", "separator"); ul.appendChild(l); return; }
+    const x = document.createElement("button"); x.type = "button"; x.tabIndex = -1; x.setAttribute("role", "menuitem");
+    x.appendChild(document.createTextNode(it.t));
+    if (it.a){ const sp = document.createElement("span"); sp.className = "atajo"; sp.setAttribute("aria-hidden", "true"); sp.textContent = it.a; x.appendChild(sp); x.setAttribute("aria-keyshortcuts", it.a); }
+    x._item = it;
+    x.addEventListener("click", () => activarContextual(x));
+    l.appendChild(x); ul.appendChild(l);
+  });
+  anclaContextual = ancla;
+  const r = ancla.getBoundingClientRect();
+  ul.style.left = Math.max(8, Math.min(r.left + 24, window.innerWidth - 300)) + "px";
+  ul.style.top = Math.max(8, Math.min(r.bottom, window.innerHeight - 40)) + "px";
+  ul.hidden = false;
+  const alto = ul.getBoundingClientRect().height;
+  if (r.bottom + alto > window.innerHeight) ul.style.top = Math.max(8, r.top - alto) + "px";
+  itemsMenu(ul)[0].focus();
+}
+function cerrarContextual(enfocar){
+  const ul = $("menuContextual");
+  if (ul.hidden) return;
+  ul.hidden = true;
+  if (enfocar && anclaContextual && document.contains(anclaContextual)) anclaContextual.focus();
+}
+function activarContextual(x){
+  const it = x._item;
+  cerrarContextual(true);
+  try { it.f(); } catch(e){ anunciar(errorTexto(e)); }
+}
+$("menuContextual").addEventListener("keydown", ev => {
+  const its = itemsMenu($("menuContextual")); const j = its.indexOf(document.activeElement);
+  switch (ev.key){
+    case "ArrowDown": ev.preventDefault(); its[(j + 1) % its.length].focus(); break;
+    case "ArrowUp": ev.preventDefault(); its[(j - 1 + its.length) % its.length].focus(); break;
+    case "Home": ev.preventDefault(); its[0].focus(); break;
+    case "End": ev.preventDefault(); its[its.length - 1].focus(); break;
+    case "Escape": case "ContextMenu": ev.preventDefault(); cerrarContextual(true); break;
+    case "Tab": ev.preventDefault(); cerrarContextual(true); break;
+    case "Enter": case " ": ev.preventDefault(); if (j >= 0) activarContextual(its[j]); break;
+    default:
+      if (ev.key === "F10" && ev.shiftKey){ ev.preventDefault(); cerrarContextual(true); break; }
+      if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey){
+        const q = sinAcentos(ev.key);
+        for (let k = 1; k <= its.length; k++){
+          const x = its[(j + k) % its.length];
+          if (sinAcentos(x.firstChild.textContent).startsWith(q)){ ev.preventDefault(); x.focus(); break; }
+        }
+      }
+  }
+  ev.stopPropagation();
+});
+$("menuContextual").addEventListener("contextmenu", ev => ev.preventDefault());
+document.addEventListener("click", ev => { if (!ev.target.closest("#menuContextual")) cerrarContextual(false); });
+
+function contextoEn(lista, ev){
+  const enMensajes = lista === "lista";
+  if (ev.type === "contextmenu" && ev.button === 2){
+    const op = ev.target.closest('[role="option"]');
+    if (op){
+      const ops = enMensajes ? opciones() : opsC();
+      const i = ops.indexOf(op);
+      if (i >= 0){ if (enMensajes) seleccionar(i, true); else enfocarContacto(i); }
+    }
+  }
+  const ancla = (enMensajes ? opciones()[indiceActual()] : opsC()[indiceC()]);
+  if (!ancla) return;
+  abrirContextual(enMensajes ? opcionesContextoMensaje() : opcionesContextoContacto(), ancla);
+}
+["lista", "listaContactos"].forEach(id => {
+  $(id).addEventListener("contextmenu", ev => {
+    ev.preventDefault();
+    if (!$("menuContextual").hidden) return; // ya se abrió con el teclado
+    contextoEn(id, ev);
+  });
+  $(id).addEventListener("keydown", ev => {
+    if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)){
+      ev.preventDefault(); ev.stopPropagation();
+      contextoEn(id, ev);
+    }
+  }, true);
+});
 
 /* ===================== INICIO ===================== */
 (function(){
