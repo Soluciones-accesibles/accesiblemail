@@ -108,7 +108,7 @@ section.caja{max-width:900px;padding:16px}
 <header>
   <h1>Accesiblemail</h1>
   <p id="cuenta">Sin sesión iniciada</p>
-  <ul id="menubar" role="menubar" aria-label="Menú principal (Alt+M o M)"></ul>
+  <ul id="menubar" role="menubar" aria-label="Menú principal (Alt o F10)"></ul>
   <div id="barraPrincipal" hidden></div>
 </header>
 <div id="estado" role="status" aria-live="polite"></div>
@@ -224,7 +224,7 @@ section.caja{max-width:900px;padding:16px}
     <input id="filtroContactos" type="search" autocomplete="off" spellcheck="false">
   </div>
   <div id="listaContactos" role="listbox" aria-label="Lista de contactos"></div>
-  <p>En la lista: Intro edita, E escribe un correo, Espacio marca, Supr borra, N agrega un contacto. Más opciones en el menú Contactos (Alt+M).</p>
+  <p>En la lista: Intro edita, E escribe un correo, Espacio marca, Supr borra, N agrega un contacto. Más opciones en el menú Contactos (Alt o F10).</p>
 </section>
 
 <dialog id="dlgContacto" aria-labelledby="tituloContacto">
@@ -287,7 +287,7 @@ section.caja{max-width:900px;padding:16px}
   <p>Funcionan cuando estás en la lista de mensajes (NVDA entra solo en modo foco al llegar a la lista). En el mensaje abierto usa los botones, o pulsa NVDA+Espacio para pasar a modo foco y usar las letras.</p>
   <h3>Menús</h3>
   <ul>
-    <li>Alt+M (o M fuera de un campo de texto): ir a la barra de menús. Flechas izquierda y derecha: cambiar de menú. Flecha abajo o Intro: abrir. Escape: cerrar y volver a donde estabas.</li>
+    <li>Alt o F10: ir a la barra de menús, y otra vez Alt o F10 para salir. También Alt+M, o M fuera de un campo de texto. Flechas izquierda y derecha: cambiar de menú. Flecha abajo o Intro: abrir. Escape: cerrar y volver a donde estabas.</li>
     <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (contraste, tamaño de letra e interlineado) y Ayuda.</li>
     <li>Tamaño de letra: + aumentar, - reducir, 0 tamaño normal (fuera de un campo de texto).</li>
   </ul>
@@ -1808,6 +1808,28 @@ document.addEventListener("click", ev => {
   if (!ev.target.closest("#menubar")) cerrarMenus(false);
   if (!ev.target.closest("#btnMasAcciones, #menuMensaje")) cerrarMasAcciones(false);
 });
+/* Alt sola y F10: entrar o salir de la barra de menús, como en Windows */
+let altSola = false;
+function enMenus(){ const a = document.activeElement; return !!(a && a.closest && a.closest("#menubar, #menubar .menu")); }
+function alternarBarra(){ if (enMenus()) volverDelMenu(); else irABarra(); }
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Alt" && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey){ altSola = true; ev.preventDefault(); return; }
+  altSola = false;
+  if (ev.key === "F10" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey){
+    ev.preventDefault(); ev.stopPropagation();
+    if (document.querySelector("dialog[open]")) return;
+    alternarBarra();
+  }
+}, true);
+document.addEventListener("keyup", ev => {
+  if (ev.key === "Alt" && altSola){
+    altSola = false; ev.preventDefault(); ev.stopPropagation();
+    if (document.querySelector("dialog[open]")) return;
+    alternarBarra();
+  }
+}, true);
+window.addEventListener("blur", () => { altSola = false; });
+
 /* Alt+M desde cualquier parte; +, -, 0 para el tamaño de letra */
 document.addEventListener("keydown", ev => {
   if (ev.altKey && !ev.ctrlKey && (ev.key === "m" || ev.key === "M")){
