@@ -409,6 +409,7 @@ function bytesAB64(u){
   return btoa(s);
 }
 function textoAB64(t){ return bytesAB64(new TextEncoder().encode(t)); }
+function textoAB64Url(t){ return textoAB64(t).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
 function cortar76(s){ return s.replace(/.{1,76}/g, "$&\r\n"); }
 function codificarCabecera(t){
   return /^[\x20-\x7e]*$/.test(t) ? t : "=?UTF-8?B?" + textoAB64(t) + "?=";
@@ -1018,12 +1019,11 @@ async function enviar(){
     if (total > LIMITE_ADJUNTOS) throw new Error("Los adjuntos suman " + tamano(total) + "; Gmail acepta hasta 25 MB. Quita alguno o compártelo como enlace.");
     const mime = construirMime({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos,
       inReplyTo: redaccion.inReplyTo, references: redaccion.references});
-    const lim = "rel_" + Math.random().toString(36).slice(2);
-    const meta = redaccion.threadId ? {threadId: redaccion.threadId} : {};
-    const cuerpo = "--" + lim + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) +
-      "\r\n--" + lim + "\r\nContent-Type: message/rfc822\r\n\r\n" + mime + "\r\n--" + lim + "--";
-    await api("https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
-      {method: "POST", headers: {"Content-Type": "multipart/related; boundary=" + lim}, body: cuerpo});
+    // Se envía como JSON al mismo servidor que usa el resto de la app (gmail.googleapis.com).
+    const raw = textoAB64Url(mime);
+    const datos = {raw};
+    if (redaccion.threadId) datos.threadId = redaccion.threadId;
+    await api("messages/send", {method: "POST", json: datos});
     cerrarRedaccion(true);
     anunciar("Mensaje enviado.");
   } catch(e){
