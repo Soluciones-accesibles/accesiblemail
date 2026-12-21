@@ -75,6 +75,7 @@ section.caja{max-width:900px;padding:16px}
   <div class="barra" id="barraPrincipal" hidden>
     <button id="btnRedactar" type="button">Redactar (N)</button>
     <button id="btnActualizar" type="button" class="sec">Actualizar (A)</button>
+    <button id="btnContactos" type="button" class="sec">Contactos (L)</button>
     <button id="btnAyuda" type="button" class="sec">Atajos de teclado (?)</button>
     <button id="btnAjustes" type="button" class="sec">Ajustes</button>
     <button id="btnSalir" type="button" class="sec">Cerrar sesión</button>
@@ -176,6 +177,37 @@ section.caja{max-width:900px;padding:16px}
   </main>
 </div>
 
+<!-- ============ CONTACTOS ============ -->
+<section id="vistaContactos" class="caja" aria-labelledby="tituloContactos" hidden>
+  <h2 id="tituloContactos" tabindex="-1">Contactos</h2>
+  <div class="barra">
+    <button id="btnNuevoContacto" type="button">Agregar contacto (N)</button>
+    <button id="btnVolverCorreo" type="button" class="sec">Volver al correo (Esc)</button>
+  </div>
+  <div class="campo">
+    <label for="filtroContactos">Buscar contacto</label>
+    <input id="filtroContactos" type="search" autocomplete="off" spellcheck="false">
+  </div>
+  <div id="listaContactos" role="listbox" aria-label="Lista de contactos"></div>
+  <p>En la lista: Intro edita, E escribe un correo, Espacio marca, Supr borra, N agrega un contacto.</p>
+</section>
+
+<dialog id="dlgContacto" aria-labelledby="tituloContacto">
+  <form id="formContacto" method="dialog" novalidate>
+    <h2 id="tituloContacto">Contacto nuevo</h2>
+    <div class="campo"><label for="cNombre">Nombre</label><input id="cNombre" type="text" autocomplete="off"></div>
+    <div class="campo"><label for="cApellidos">Apellidos</label><input id="cApellidos" type="text" autocomplete="off"></div>
+    <div class="campo"><label for="cCorreo">Correo electrónico</label><input id="cCorreo" type="email" autocomplete="off" spellcheck="false"></div>
+    <div class="campo"><label for="cCorreo2">Otro correo (opcional)</label><input id="cCorreo2" type="email" autocomplete="off" spellcheck="false"></div>
+    <div class="campo"><label for="cTelefono">Teléfono (opcional)</label><input id="cTelefono" type="tel" autocomplete="off"></div>
+    <p id="errContacto" class="error" role="alert"></p>
+    <div class="barra">
+      <button id="btnGuardarContacto" type="button">Guardar (Control+Intro)</button>
+      <button id="btnCancelarContacto" type="button" class="sec">Cancelar (Esc)</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- ============ REDACTAR ============ -->
 <dialog id="dlgRedactar" aria-labelledby="tituloRedactar">
   <form id="formRedactar" method="dialog" novalidate>
@@ -233,6 +265,12 @@ section.caja{max-width:900px;padding:16px}
   </ul>
   <h3>En el mensaje abierto</h3>
   <ul><li>Escape: volver a la lista.</li></ul>
+  <h3>Contactos</h3>
+  <ul>
+    <li>L: abrir la libreta de contactos (Mis contactos de Google). Escape: volver al correo.</li>
+    <li>En la lista: Intro edita el contacto, E escribe un correo, N agrega uno nuevo, Espacio marca, Supr borra el actual o los marcados.</li>
+    <li>Escribe en «Buscar contacto» para filtrar por nombre, correo o teléfono.</li>
+  </ul>
   <h3>Al redactar</h3>
   <ul>
     <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo: aparecen sugerencias de tus contactos. Flechas para elegir, Intro para insertar, Escape para cerrarlas.</li>
@@ -250,7 +288,7 @@ section.caja{max-width:900px;padding:16px}
 const ID_CLIENTE_PREDETERMINADO = "1098006855245-2kt3ha9qlggttt995daskvduhd5aga3j.apps.googleusercontent.com";
 const PERMISOS = [
   "https://www.googleapis.com/auth/gmail.modify",
-  "https://www.googleapis.com/auth/contacts.readonly",
+  "https://www.googleapis.com/auth/contacts",
   "https://www.googleapis.com/auth/contacts.other.readonly"
 ];
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
@@ -343,7 +381,7 @@ function recibirToken(resp){
   }
   const sinContactos = !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[1]);
   token = {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000};
-  try { sessionStorage.setItem("token", JSON.stringify(token)); } catch(e){}
+  try { sessionStorage.setItem("token2", JSON.stringify(token)); } catch(e){}
   arrancar(sinContactos);
 }
 
@@ -360,8 +398,8 @@ function entrar(){
 
 function sesionVencida(){
   token = null;
-  try { sessionStorage.removeItem("token"); } catch(e){}
-  $("app").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
+  try { sessionStorage.removeItem("token2"); } catch(e){}
+  $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
   $("msgInicio").textContent = "La sesión de Google venció (dura una hora). Pulsa Entrar con Google para continuar.";
   $("btnEntrar").focus();
   anunciar("La sesión venció. Pulsa Entrar con Google para continuar.");
@@ -370,8 +408,8 @@ function sesionVencida(){
 function salir(){
   if (token && window.google) google.accounts.oauth2.revoke(token.valor, () => {});
   token = null;
-  try { sessionStorage.removeItem("token"); } catch(e){}
-  $("app").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
+  try { sessionStorage.removeItem("token2"); } catch(e){}
+  $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
   $("cuenta").textContent = "Sin sesión iniciada";
   $("msgInicio").textContent = "Sesión cerrada.";
   $("btnEntrar").focus();
@@ -883,6 +921,7 @@ function abrirRedaccion(datos){
   pintarAdjuntosRedaccion();
   $("dlgRedactar").showModal();
   if (redaccion.tipo === "reenviar" || !redaccion.para) $("inpPara").focus();
+  else if (redaccion.tipo === "nuevo") $("inpAsunto").focus();
   else { const t = $("txtCuerpo"); t.focus(); t.setSelectionRange(0, 0); t.scrollTop = 0; }
 }
 
@@ -1035,7 +1074,7 @@ async function enviar(){
 function hayContenido(){
   const t = $("txtCuerpo").value.trim();
   if (adjuntosNuevos.length) return true;
-  if (redaccion.tipo === "nuevo" && ($("inpPara").value.trim() || $("inpAsunto").value.trim())) return true;
+  if (redaccion.tipo === "nuevo" && (($("inpPara").value.trim() !== (redaccion.para || "").trim()) || $("inpAsunto").value.trim())) return true;
   return !!(t && t !== (redaccion.cuerpo || "").trim());
 }
 function cerrarRedaccion(forzar){
@@ -1152,6 +1191,7 @@ function atajo(ev){
   const mapa = {n: () => abrirRedaccion(), r: () => accion("responder"), t: () => accion("todos"), f: () => accion("reenviar"),
     e: () => accion("archivar"), u: () => accion("noleido"), s: () => accion("destacar"), a: () => actualizar(),
     c: () => { const b = document.querySelector('#carpetas button[aria-current="true"]') || document.querySelector("#carpetas button"); if (b) b.focus(); },
+    l: () => abrirContactos(),
     "/": () => $("buscar").focus(), "?": () => abrirAyuda()};
   if (k === "Delete"){ accion("papelera"); return true; }
   const f = mapa[k.toLowerCase()];
@@ -1196,8 +1236,244 @@ document.addEventListener("keydown", ev => {
   if (atajo(ev)) ev.preventDefault();
 });
 
+/* ===================== LIBRETA DE CONTACTOS ===================== */
+const PEOPLE = "https://people.googleapis.com/v1/";
+let libreta = [];            // personas de Mis contactos
+let marcasC = new Set();
+let editando = null;         // persona en edición, o null si es nueva
+
+function nombrePersona(p){
+  const n = (p.names || [])[0];
+  return (n && (n.displayName || [n.givenName, n.familyName].filter(Boolean).join(" "))) || "";
+}
+function correosPersona(p){ return (p.emailAddresses || []).map(e => e.value).filter(Boolean); }
+function telefonosPersona(p){ return (p.phoneNumbers || []).map(t => t.value).filter(Boolean); }
+function textoContacto(p){
+  const partes = [];
+  if (marcasC.has(p.resourceName)) partes.push("Marcado");
+  partes.push(nombrePersona(p) || "(sin nombre)");
+  const c = correosPersona(p); if (c.length) partes.push(c.join(", "));
+  const t = telefonosPersona(p); if (t.length) partes.push("teléfono " + t.join(", "));
+  return partes.join(". ");
+}
+function errorContactos(e){
+  const t = errorTexto(e);
+  if (/insufficient|permission|permiso|403/i.test(t)) return "Falta el permiso para editar contactos. Pulsa Cerrar sesión, vuelve a entrar y marca todas las casillas de permisos.";
+  return t;
+}
+
+async function abrirContactos(){
+  if ($("inicio").hidden === false) return;
+  $("app").hidden = true; $("vistaContactos").hidden = false;
+  $("tituloContactos").focus();
+  await cargarLibreta(true);
+}
+function volverAlCorreo(){
+  $("vistaContactos").hidden = true; $("app").hidden = false;
+  if (!$("lector").hidden) $("tituloMensaje").focus();
+  else if (opciones().length) seleccionar(indiceActual(), true);
+  else $("buscar").focus();
+}
+async function cargarLibreta(enfocar){
+  anunciar("Cargando contactos…");
+  try {
+    const lista = []; let pt = "";
+    do {
+      const r = await api(PEOPLE + "people/me/connections?personFields=names,emailAddresses,phoneNumbers&pageSize=1000&sortOrder=FIRST_NAME_ASCENDING" + (pt ? "&pageToken=" + pt : ""));
+      (r.connections || []).forEach(p => lista.push(p)); pt = r.nextPageToken || "";
+    } while (pt);
+    libreta = lista.sort((a, b) => (nombrePersona(a) || correosPersona(a)[0] || "").localeCompare(nombrePersona(b) || correosPersona(b)[0] || "", "es", {sensitivity: "base"}));
+    marcasC.clear();
+    pintarLibreta();
+    anunciar(libreta.length === 1 ? "1 contacto." : libreta.length + " contactos.");
+    if (enfocar) enfocarContacto(0);
+  } catch(e){ if (token) anunciar(errorContactos(e)); }
+}
+function visibles(){
+  const q = sinAcentos($("filtroContactos").value.trim());
+  if (!q) return libreta;
+  return libreta.filter(p => sinAcentos(nombrePersona(p) + " " + correosPersona(p).join(" ") + " " + telefonosPersona(p).join(" ")).includes(q));
+}
+function pintarLibreta(){
+  const cont = $("listaContactos"); cont.innerHTML = "";
+  const v = visibles();
+  if (!v.length){
+    const d = document.createElement("div");
+    d.className = "opcion"; d.setAttribute("role", "option"); d.setAttribute("aria-selected", "true"); d.tabIndex = 0;
+    d.textContent = libreta.length ? "Ningún contacto coincide con la búsqueda." : "No tienes contactos guardados. Pulsa N para agregar uno.";
+    cont.appendChild(d); return;
+  }
+  v.forEach((p, k) => {
+    const d = document.createElement("div");
+    d.className = "opcion"; d.setAttribute("role", "option"); d.dataset.rn = p.resourceName;
+    d.setAttribute("aria-selected", k === 0 ? "true" : "false"); d.tabIndex = k === 0 ? 0 : -1;
+    d.textContent = textoContacto(p);
+    d.addEventListener("click", () => { enfocarContacto(k); editarContacto(p); });
+    cont.appendChild(d);
+  });
+}
+function opsC(){ return Array.from($("listaContactos").querySelectorAll('[role="option"]')); }
+function indiceC(){ const o = opsC(); const i = o.findIndex(x => x.getAttribute("aria-selected") === "true"); return i < 0 ? 0 : i; }
+function enfocarContacto(i){
+  const o = opsC(); if (!o.length) return;
+  i = Math.max(0, Math.min(o.length - 1, i));
+  o.forEach((x, k) => { x.setAttribute("aria-selected", k === i ? "true" : "false"); x.tabIndex = k === i ? 0 : -1; });
+  o[i].focus(); o[i].scrollIntoView({block: "nearest"});
+}
+function contactoActual(){
+  const o = opsC()[indiceC()]; if (!o || !o.dataset.rn) return null;
+  return libreta.find(p => p.resourceName === o.dataset.rn) || null;
+}
+
+function editarContacto(p){
+  editando = p || null;
+  const n = p && (p.names || [])[0];
+  $("tituloContacto").textContent = p ? "Editar contacto" : "Contacto nuevo";
+  $("cNombre").value = (n && (n.givenName || (!n.familyName && n.displayName) || "")) || "";
+  $("cApellidos").value = (n && n.familyName) || "";
+  const c = p ? correosPersona(p) : [];
+  $("cCorreo").value = c[0] || ""; $("cCorreo2").value = c[1] || "";
+  $("cTelefono").value = p ? (telefonosPersona(p)[0] || "") : "";
+  $("errContacto").textContent = "";
+  $("dlgContacto").showModal();
+  $("cNombre").focus();
+}
+function reemplazarValores(originales, nuevos){
+  // Conserva los datos extra que Google tenga (tipo, otros correos) y cambia solo los dos primeros valores.
+  const res = (originales || []).map(x => Object.assign({}, x));
+  nuevos.forEach((v, k) => {
+    if (k < res.length){ if (v) res[k].value = v; else res[k] = null; }
+    else if (v) res.push({value: v});
+  });
+  return res.filter(Boolean).map(x => { const o = {value: x.value}; if (x.type) o.type = x.type; return o; });
+}
+let guardandoC = false;
+async function guardarContacto(){
+  if (guardandoC) return;
+  const err = $("errContacto"); err.textContent = "";
+  const nombre = $("cNombre").value.trim(), apellidos = $("cApellidos").value.trim();
+  const c1 = $("cCorreo").value.trim(), c2 = $("cCorreo2").value.trim(), tel = $("cTelefono").value.trim();
+  if (!nombre && !apellidos && !c1){ err.textContent = "Escribe al menos un nombre o un correo."; $("cNombre").focus(); return; }
+  for (const [c, id] of [[c1, "cCorreo"], [c2, "cCorreo2"]]){
+    if (c && !correoValido(c)){ err.textContent = "Este correo no es válido: " + c; $(id).focus(); return; }
+  }
+  const datos = {
+    names: [{givenName: nombre, familyName: apellidos}],
+    emailAddresses: reemplazarValores(editando && editando.emailAddresses, [c1, c2]),
+    phoneNumbers: reemplazarValores(editando && editando.phoneNumbers, [tel])
+  };
+  guardandoC = true; $("btnGuardarContacto").disabled = true;
+  anunciar("Guardando…");
+  try {
+    let p;
+    if (editando){
+      datos.etag = editando.etag;
+      p = await api(PEOPLE + editando.resourceName + ":updateContact?updatePersonFields=names,emailAddresses,phoneNumbers&personFields=names,emailAddresses,phoneNumbers",
+        {method: "PATCH", json: datos});
+      const i = libreta.findIndex(x => x.resourceName === editando.resourceName);
+      if (i >= 0) libreta[i] = p;
+    } else {
+      p = await api(PEOPLE + "people:createContact?personFields=names,emailAddresses,phoneNumbers", {method: "POST", json: datos});
+      libreta.push(p);
+      libreta.sort((a, b) => (nombrePersona(a) || correosPersona(a)[0] || "").localeCompare(nombrePersona(b) || correosPersona(b)[0] || "", "es", {sensitivity: "base"}));
+    }
+    $("dlgContacto").close();
+    pintarLibreta();
+    const k = visibles().findIndex(x => x.resourceName === p.resourceName);
+    enfocarContacto(k < 0 ? 0 : k);
+    anunciar((editando ? "Contacto actualizado: " : "Contacto agregado: ") + (nombrePersona(p) || c1) + ".");
+    cargarContactos();
+  } catch(e){
+    err.textContent = "No se guardó: " + errorContactos(e);
+    if (/etag|modified|changed|failedPrecondition/i.test(errorTexto(e))) err.textContent = "No se guardó porque el contacto cambió en otro lugar. Cierra este cuadro, pulsa Actualizar y vuelve a intentarlo.";
+  } finally { guardandoC = false; $("btnGuardarContacto").disabled = false; }
+}
+async function borrarContactos(){
+  const ids = marcasC.size ? libreta.filter(p => marcasC.has(p.resourceName)).map(p => p.resourceName) : (contactoActual() ? [contactoActual().resourceName] : []);
+  if (!ids.length) return;
+  const uno = ids.length === 1 ? libreta.find(p => p.resourceName === ids[0]) : null;
+  const pregunta = uno ? "¿Borrar el contacto " + (nombrePersona(uno) || correosPersona(uno)[0] || "") + "?" : "¿Borrar los " + ids.length + " contactos marcados?";
+  const i0 = indiceC();
+  if (!confirm(pregunta)){ enfocarContacto(i0); return; }
+  anunciar("Borrando…");
+  try {
+    if (ids.length === 1) await api(PEOPLE + ids[0] + ":deleteContact", {method: "DELETE"});
+    else for (let k = 0; k < ids.length; k += 500) await api(PEOPLE + "people:batchDeleteContacts", {method: "POST", json: {resourceNames: ids.slice(k, k + 500)}});
+    libreta = libreta.filter(p => !ids.includes(p.resourceName));
+    marcasC.clear();
+    pintarLibreta(); enfocarContacto(i0);
+    anunciar(ids.length === 1 ? "Contacto borrado." : ids.length + " contactos borrados.");
+    cargarContactos();
+  } catch(e){ if (token) anunciar("No se borró: " + errorContactos(e)); }
+}
+function escribirAContacto(){
+  const p = contactoActual(); if (!p) return;
+  const c = correosPersona(p)[0];
+  if (!c){ anunciar("Este contacto no tiene correo."); return; }
+  const n = nombrePersona(p);
+  abrirRedaccion({tipo: "nuevo", para: (n ? n + " <" + c + ">" : c) + ", "});
+}
+
+$("listaContactos").addEventListener("keydown", ev => {
+  ev.stopPropagation();
+  const o = opsC(); let i = indiceC();
+  switch (ev.key){
+    case "ArrowDown": i++; break;
+    case "ArrowUp": i--; break;
+    case "Home": i = 0; break;
+    case "End": i = o.length - 1; break;
+    case "PageDown": i += 10; break;
+    case "PageUp": i -= 10; break;
+    case "Enter": ev.preventDefault(); { const p = contactoActual(); if (p) editarContacto(p); } return;
+    case "Delete": ev.preventDefault(); borrarContactos(); return;
+    case " ": {
+      ev.preventDefault();
+      const p = contactoActual(); if (!p) return;
+      if (marcasC.has(p.resourceName)) marcasC.delete(p.resourceName); else marcasC.add(p.resourceName);
+      o[indiceC()].textContent = textoContacto(p);
+      anunciar((marcasC.has(p.resourceName) ? "Marcado. " : "Desmarcado. ") + (marcasC.size === 1 ? "1 contacto marcado." : marcasC.size + " contactos marcados."));
+      return;
+    }
+    case "Escape":
+      ev.preventDefault();
+      if (marcasC.size){ marcasC.clear(); pintarLibreta(); enfocarContacto(i); anunciar("Se quitaron todas las marcas."); }
+      else volverAlCorreo();
+      return;
+    default: {
+      if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      const k = ev.key.toLowerCase();
+      if (k === "n"){ ev.preventDefault(); editarContacto(null); }
+      else if (k === "e"){ ev.preventDefault(); escribirAContacto(); }
+      else if (k === "/"){ ev.preventDefault(); $("filtroContactos").focus(); }
+      else if (k === "?"){ ev.preventDefault(); abrirAyuda(); }
+      return;
+    }
+  }
+  ev.preventDefault();
+  enfocarContacto(i);
+});
+$("vistaContactos").addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && !document.querySelector("dialog[open]")){ ev.preventDefault(); volverAlCorreo(); }
+});
+$("filtroContactos").addEventListener("input", () => {
+  pintarLibreta();
+  const n = visibles().length;
+  anunciar(n === 1 ? "1 contacto." : n + " contactos.");
+});
+$("filtroContactos").addEventListener("keydown", ev => {
+  if (ev.key === "ArrowDown" || ev.key === "Enter"){ ev.preventDefault(); enfocarContacto(0); }
+});
+$("btnContactos").addEventListener("click", abrirContactos);
+$("btnVolverCorreo").addEventListener("click", volverAlCorreo);
+$("btnNuevoContacto").addEventListener("click", () => editarContacto(null));
+$("btnGuardarContacto").addEventListener("click", guardarContacto);
+$("btnCancelarContacto").addEventListener("click", () => $("dlgContacto").close());
+$("dlgContacto").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey){ ev.preventDefault(); guardarContacto(); } });
+$("dlgContacto").addEventListener("close", () => { if (!$("vistaContactos").hidden){ const o = opsC()[indiceC()]; if (o) o.focus(); } });
+
 /* ===================== OTROS BOTONES ===================== */
 function actualizar(){
+  if (!$("vistaContactos").hidden){ cargarLibreta(true); return; }
   cargarCarpetas().catch(() => {});
   abrirCarpeta(carpetaActual, true);
 }
@@ -1251,7 +1527,7 @@ $("dlgAyuda").addEventListener("close", () => { const op = opciones()[indiceActu
 /* ===================== INICIO ===================== */
 (function(){
   try {
-    const t = JSON.parse(sessionStorage.getItem("token") || "null");
+    const t = JSON.parse(sessionStorage.getItem("token2") || "null");
     if (t && Date.now() < t.vence){ token = t; prepararCliente().catch(() => {}); arrancar(false); return; }
   } catch(e){}
   prepararCliente().catch(e => { $("msgInicio").textContent = errorTexto(e); });
