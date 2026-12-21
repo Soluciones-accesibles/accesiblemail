@@ -280,7 +280,26 @@ function anunciar(texto){
   setTimeout(() => { e.textContent = texto; }, 50);
 }
 function errorTexto(err){
-  return err && err.message ? err.message : String(err);
+  const t = err && err.message ? err.message : String(err);
+  if (/failed to fetch|networkerror|load failed/i.test(t)) return "No hay conexión a internet o no se pudo llegar a Gmail. Revisa tu conexión e inténtalo de nuevo.";
+  if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) return "Error interno de la app. Copia este texto y envíaselo a Claude: " + t;
+  return t;
+}
+// Traduce al español los errores que devuelve Google. Si no conoce el error, deja el texto original al final entre paréntesis.
+function traducirErrorGoogle(estado, texto){
+  const t = texto || "";
+  let es = "";
+  if (/invalid (to|cc|bcc) header|invalid.*recipient|invalid.*address/i.test(t)) es = "Gmail no aceptó una de las direcciones de destinatario. Revisa que estén bien escritas.";
+  else if (/insufficient.*(scope|permission)|permission/i.test(t) || estado === 403 && /scope/i.test(t)) es = "Falta un permiso de Google. Pulsa Salir, vuelve a entrar con Google y marca todas las casillas de permisos.";
+  else if (/rate limit|quota|too many|user-rate/i.test(t) || estado === 429) es = "Gmail recibió demasiadas solicitudes seguidas. Espera un minuto e inténtalo de nuevo.";
+  else if (/daily.*(limit|sending)|sending limit/i.test(t)) es = "Se alcanzó el límite diario de envío de Gmail. Inténtalo mañana.";
+  else if (/too large|exceeds|entity too large/i.test(t) || estado === 413) es = "El mensaje es demasiado grande. Quita algún adjunto.";
+  else if (/precondition/i.test(t)) es = "Gmail rechazó la operación por un problema con la cuenta o el mensaje.";
+  else if (/not found|requested entity was not found/i.test(t) || estado === 404) es = "Gmail no encontró el mensaje o la carpeta; puede que se haya borrado.";
+  else if (/invalid|bad request/i.test(t) || estado === 400) es = "Gmail no aceptó el mensaje porque algo en él no es válido.";
+  else if (estado >= 500) es = "Gmail tiene un problema temporal. Inténtalo de nuevo en unos minutos.";
+  if (!es) es = "Gmail devolvió un error (código " + estado + ").";
+  return es + (t && t !== String(estado) ? " (Texto original de Google: " + t + ")" : "");
 }
 
 /* ===================== AUTENTICACIÓN ===================== */
@@ -370,7 +389,7 @@ async function api(ruta, opciones = {}){
   if (!r.ok){
     let detalle = r.status + "";
     try { const j = await r.json(); detalle = (j.error && j.error.message) || detalle; } catch(e){}
-    throw new Error("Error del servidor: " + detalle);
+    throw new Error(traducirErrorGoogle(r.status, detalle));
   }
   return r.status === 204 ? null : r.json();
 }
