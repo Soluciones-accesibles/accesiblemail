@@ -8,21 +8,44 @@
 <style>
 :root{
   --fondo:#ffffff; --texto:#111111; --suave:#555555; --borde:#8a8a8a;
-  --acento:#0b4fa3; --acento-texto:#ffffff; --sel:#dce8f8; --foco:#d35400;
-  --panel:#f4f6f9; --error:#a01818;
+  --acento:#0b4fa3; --acento-texto:#ffffff; --sel:#dce8f8; --sel-texto:#111111; --foco:#d35400;
+  --panel:#f4f6f9; --error:#a01818; --grosor:2px;
+  --tam:18px; --interlineado:1.5;
 }
 @media (prefers-color-scheme: dark){
-  :root{
+  :root:not([data-tema]){
     --fondo:#141414; --texto:#f2f2f2; --suave:#bdbdbd; --borde:#7a7a7a;
-    --acento:#7fb2ff; --acento-texto:#0b0b0b; --sel:#23395c; --foco:#ffb066;
+    --acento:#7fb2ff; --acento-texto:#0b0b0b; --sel:#23395c; --sel-texto:#f2f2f2; --foco:#ffb066;
     --panel:#1f2329; --error:#ff8a8a;
   }
 }
+:root[data-tema="oscuro"]{
+  --fondo:#141414; --texto:#f2f2f2; --suave:#bdbdbd; --borde:#7a7a7a;
+  --acento:#7fb2ff; --acento-texto:#0b0b0b; --sel:#23395c; --sel-texto:#f2f2f2; --foco:#ffb066;
+  --panel:#1f2329; --error:#ff8a8a;
+}
+:root[data-tema="alto-oscuro"]{
+  --fondo:#000000; --texto:#ffffff; --suave:#ffffff; --borde:#ffffff;
+  --acento:#ffff00; --acento-texto:#000000; --sel:#ffff00; --sel-texto:#000000; --foco:#00ffff;
+  --panel:#000000; --error:#ff6b6b; --grosor:3px;
+}
+:root[data-tema="alto-amarillo"]{
+  --fondo:#000000; --texto:#ffff00; --suave:#ffff00; --borde:#ffff00;
+  --acento:#ffff00; --acento-texto:#000000; --sel:#ffff00; --sel-texto:#000000; --foco:#ffffff;
+  --panel:#000000; --error:#ff8c8c; --grosor:3px;
+}
+:root[data-tema="alto-claro"]{
+  --fondo:#ffffff; --texto:#000000; --suave:#000000; --borde:#000000;
+  --acento:#000000; --acento-texto:#ffffff; --sel:#000000; --sel-texto:#ffffff; --foco:#c00000;
+  --panel:#ffffff; --error:#b00000; --grosor:3px;
+}
+html{font-size:var(--tam)}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
-body{margin:0;background:var(--fondo);color:var(--texto);font:18px/1.5 system-ui,"Segoe UI",Arial,sans-serif}
+body{margin:0;background:var(--fondo);color:var(--texto);font:1rem/var(--interlineado) system-ui,"Segoe UI",Arial,sans-serif;line-height:var(--interlineado)}
+:root[data-letra="grande-legible"] body{font-family:Verdana,Tahoma,sans-serif;letter-spacing:.02em}
 a{color:var(--acento)}
-:focus-visible{outline:3px solid var(--foco);outline-offset:2px}
+:focus-visible{outline:calc(var(--grosor) + 1px) solid var(--foco);outline-offset:2px}
 .saltar{position:absolute;left:-9999px}
 .saltar:focus{left:8px;top:8px;background:var(--fondo);padding:6px;z-index:10}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -48,7 +71,7 @@ main{padding:12px 16px;min-width:0}
 #formBuscar label{white-space:nowrap}
 #lista{border:2px solid var(--borde);border-radius:6px;max-height:50vh;overflow:auto}
 .opcion{padding:8px 10px;border-bottom:1px solid var(--borde);cursor:pointer}
-.opcion[aria-selected="true"]{background:var(--sel)}
+.opcion[aria-selected="true"]{background:var(--sel);color:var(--sel-texto)}
 .opcion.noleido{font-weight:700}
 .opcion .fecha{color:var(--suave);font-weight:400}
 #lector{margin-top:16px;border-top:2px solid var(--borde);padding-top:8px}
@@ -61,7 +84,20 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .campo label{display:block;font-weight:600}
 .sugerencias{list-style:none;margin:0;padding:0;border:2px solid var(--borde);border-top:0;background:var(--fondo);max-height:14em;overflow:auto}
 .sugerencias li{padding:4px 8px}
-.sugerencias li[aria-selected="true"]{background:var(--sel)}
+.sugerencias li[aria-selected="true"]{background:var(--sel);color:var(--sel-texto)}
+button,input,textarea,#lista,dialog,.sugerencias{border-width:var(--grosor) !important}
+/* Barra de menús */
+#menubar{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 0;padding:0;list-style:none}
+#menubar > li{position:relative}
+.menu{position:absolute;left:0;top:100%;z-index:20;min-width:16em;margin:2px 0 0;padding:4px;list-style:none;background:var(--fondo);border:var(--grosor) solid var(--borde);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.menu.derecha{left:auto;right:0}
+.menu li{margin:0}
+.menu [role^="menuitem"]{display:block;width:100%;text-align:left;background:transparent;color:var(--texto);border:0 !important;border-radius:4px;padding:6px 10px}
+.menu [role^="menuitem"]:focus{background:var(--sel);color:var(--sel-texto);outline:none}
+.menu [role="separator"]{border-top:1px solid var(--borde);margin:4px 0}
+.menu [aria-checked="true"]::before{content:"✓ "}
+.menu [aria-checked="false"]::before{content:"\00a0\00a0\00a0"}
+.atajo{float:right;margin-left:2em;opacity:.8}
 .error{color:var(--error)}
 #guia ol li{margin-bottom:8px}
 section.caja{max-width:900px;padding:16px}
@@ -72,14 +108,8 @@ section.caja{max-width:900px;padding:16px}
 <header>
   <h1>Accesiblemail</h1>
   <p id="cuenta">Sin sesión iniciada</p>
-  <div class="barra" id="barraPrincipal" hidden>
-    <button id="btnRedactar" type="button">Redactar (N)</button>
-    <button id="btnActualizar" type="button" class="sec">Actualizar (A)</button>
-    <button id="btnContactos" type="button" class="sec">Contactos (L)</button>
-    <button id="btnAyuda" type="button" class="sec">Atajos de teclado (?)</button>
-    <button id="btnAjustes" type="button" class="sec">Ajustes</button>
-    <button id="btnSalir" type="button" class="sec">Cerrar sesión</button>
-  </div>
+  <ul id="menubar" role="menubar" aria-label="Menú principal (Alt+M o M)"></ul>
+  <div id="barraPrincipal" hidden></div>
 </header>
 <div id="estado" role="status" aria-live="polite"></div>
 
@@ -160,11 +190,16 @@ section.caja{max-width:900px;padding:16px}
         <button type="button" data-accion="responder">Responder (R)</button>
         <button type="button" data-accion="todos">Responder a todos (T)</button>
         <button type="button" data-accion="reenviar">Reenviar (F)</button>
-        <button type="button" data-accion="archivar" class="sec">Archivar (E)</button>
-        <button type="button" data-accion="noleido" class="sec">Marcar como no leído (U)</button>
-        <button type="button" data-accion="destacar" class="sec" id="btnDestacar">Destacar (S)</button>
-        <button type="button" data-accion="papelera" class="sec">Papelera (Supr)</button>
-        <button type="button" id="btnFormato" class="sec" hidden>Ver versión HTML</button>
+        <span style="position:relative">
+          <button type="button" id="btnMasAcciones" class="sec" aria-haspopup="menu" aria-expanded="false" aria-controls="menuMensaje">Más acciones</button>
+          <ul id="menuMensaje" class="menu" role="menu" aria-label="Más acciones" hidden>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="archivar">Archivar<span class="atajo" aria-hidden="true">E</span></button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="papelera">Enviar a la papelera<span class="atajo" aria-hidden="true">Supr</span></button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="noleido">Marcar como no leído<span class="atajo" aria-hidden="true">U</span></button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="destacar" id="btnDestacar">Destacar (S)</button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" id="btnFormato" hidden>Ver versión HTML</button></li>
+          </ul>
+        </span>
         <button type="button" id="btnVolver" class="sec">Volver a la lista (Esc)</button>
       </div>
       <div id="zonaAdjuntos" hidden>
@@ -189,7 +224,7 @@ section.caja{max-width:900px;padding:16px}
     <input id="filtroContactos" type="search" autocomplete="off" spellcheck="false">
   </div>
   <div id="listaContactos" role="listbox" aria-label="Lista de contactos"></div>
-  <p>En la lista: Intro edita, E escribe un correo, Espacio marca, Supr borra, N agrega un contacto.</p>
+  <p>En la lista: Intro edita, E escribe un correo, Espacio marca, Supr borra, N agrega un contacto. Más opciones en el menú Contactos (Alt+M).</p>
 </section>
 
 <dialog id="dlgContacto" aria-labelledby="tituloContacto">
@@ -250,6 +285,12 @@ section.caja{max-width:900px;padding:16px}
 <dialog id="dlgAyuda" aria-labelledby="tituloAyuda">
   <h2 id="tituloAyuda">Atajos de teclado</h2>
   <p>Funcionan cuando estás en la lista de mensajes (NVDA entra solo en modo foco al llegar a la lista). En el mensaje abierto usa los botones, o pulsa NVDA+Espacio para pasar a modo foco y usar las letras.</p>
+  <h3>Menús</h3>
+  <ul>
+    <li>Alt+M (o M fuera de un campo de texto): ir a la barra de menús. Flechas izquierda y derecha: cambiar de menú. Flecha abajo o Intro: abrir. Escape: cerrar y volver a donde estabas.</li>
+    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (contraste, tamaño de letra e interlineado) y Ayuda.</li>
+    <li>Tamaño de letra: + aumentar, - reducir, 0 tamaño normal (fuera de un campo de texto).</li>
+  </ul>
   <h3>En la lista</h3>
   <ul>
     <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
@@ -1463,7 +1504,6 @@ $("filtroContactos").addEventListener("input", () => {
 $("filtroContactos").addEventListener("keydown", ev => {
   if (ev.key === "ArrowDown" || ev.key === "Enter"){ ev.preventDefault(); enfocarContacto(0); }
 });
-$("btnContactos").addEventListener("click", abrirContactos);
 $("btnVolverCorreo").addEventListener("click", volverAlCorreo);
 $("btnNuevoContacto").addEventListener("click", () => editarContacto(null));
 $("btnGuardarContacto").addEventListener("click", guardarContacto);
@@ -1488,18 +1528,7 @@ $("btnGuardarCliente").addEventListener("click", () => {
   anunciar(v ? "ID de cliente guardado." : "ID de cliente borrado.");
   prepararCliente().catch(e => anunciar(errorTexto(e)));
 });
-$("btnRedactar").addEventListener("click", () => abrirRedaccion());
-$("btnActualizar").addEventListener("click", actualizar);
-$("btnAyuda").addEventListener("click", abrirAyuda);
 $("btnCerrarAyuda").addEventListener("click", () => $("dlgAyuda").close());
-$("btnAjustes").addEventListener("click", () => {
-  $("app").hidden = true; $("inicio").hidden = false;
-  $("tituloInicio").textContent = "Ajustes";
-  $("msgInicio").textContent = "Ya iniciaste sesión. Para volver al correo pulsa Actualizar o cualquier carpeta.";
-  $("btnEntrar").textContent = "Volver al correo";
-  $("inpCliente").focus();
-});
-$("btnSalir").addEventListener("click", salir);
 $("btnMas").addEventListener("click", () => cargarPagina(true));
 $("btnVolver").addEventListener("click", volverALista);
 $("btnFormato").addEventListener("click", () => { formatoHTML = !formatoHTML; pintarCuerpo(); anunciar(formatoHTML ? "Mostrando versión HTML." : "Mostrando versión de texto."); });
@@ -1523,6 +1552,276 @@ $("dlgRedactar").addEventListener("cancel", ev => { ev.preventDefault(); if (!co
 $("dlgRedactar").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey){ ev.preventDefault(); enviar(); } });
 $("dlgAyuda").addEventListener("close", () => { const op = opciones()[indiceActual()]; if (op && !$("app").hidden) op.focus(); });
 ["inpPara", "inpCc", "inpCco"].forEach(id => prepararCombo($(id)));
+
+
+/* ===================== APARIENCIA (contraste, tamaño, interlineado) ===================== */
+const AJ_DEF = {tema: "auto", tam: 18, interlineado: false, letra: "normal"};
+let ajustes = Object.assign({}, AJ_DEF);
+try { Object.assign(ajustes, JSON.parse(localStorage.getItem("apariencia") || "{}")); } catch(e){}
+const TEMAS = [["auto", "Automático (según Windows)"], ["claro", "Claro"], ["oscuro", "Oscuro"],
+  ["alto-oscuro", "Alto contraste: blanco sobre negro"], ["alto-amarillo", "Alto contraste: amarillo sobre negro"], ["alto-claro", "Alto contraste: negro sobre blanco"]];
+function aplicarApariencia(){
+  const r = document.documentElement;
+  if (ajustes.tema === "auto") r.removeAttribute("data-tema"); else r.setAttribute("data-tema", ajustes.tema);
+  r.style.setProperty("--tam", ajustes.tam + "px");
+  r.style.setProperty("--interlineado", ajustes.interlineado ? "2" : "1.5");
+  if (ajustes.letra === "normal") r.removeAttribute("data-letra"); else r.setAttribute("data-letra", ajustes.letra);
+  try { localStorage.setItem("apariencia", JSON.stringify(ajustes)); } catch(e){}
+}
+function porcentaje(){ return Math.round(ajustes.tam / 18 * 100) + " %"; }
+function cambiarTam(d){
+  ajustes.tam = d === 0 ? 18 : Math.max(14, Math.min(40, ajustes.tam + d));
+  aplicarApariencia();
+  anunciar("Tamaño de letra: " + porcentaje() + ".");
+}
+function ponerTema(t){
+  ajustes.tema = t; aplicarApariencia();
+  anunciar("Contraste: " + TEMAS.find(x => x[0] === t)[1] + ".");
+}
+aplicarApariencia();
+
+/* ===================== BARRA DE MENÚS ===================== */
+function requiereSesion(f){ return () => { if (!token){ anunciar("Primero inicia sesión con Google."); return; } f(); }; }
+function irCarpeta(id, nombre){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); abrirCarpeta({id, nombre, q: ""}, true); }); }
+function enCorreo(f){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); f(); }); }
+function abrirAjustes(){
+  $("app").hidden = true; $("vistaContactos").hidden = true; $("inicio").hidden = false;
+  $("tituloInicio").textContent = "Ajustes";
+  $("msgInicio").textContent = token ? "Ya iniciaste sesión. Para volver al correo pulsa Volver al correo." : "Pulsa Entrar con Google para iniciar sesión.";
+  if (token) $("btnEntrar").textContent = "Volver al correo";
+  $("inpCliente").focus();
+}
+function acercaDe(){
+  anunciar("Accesiblemail, cliente de correo ligero y accesible. Soluciones Accesibles. Lee tu correo de Gmail en línea, sin descargarlo a la computadora.");
+}
+
+const MENUS = [
+  {nombre: "Archivo", items: [
+    {t: "Mensaje nuevo", a: "N", f: requiereSesion(() => abrirRedaccion())},
+    {t: "Actualizar", a: "A", f: requiereSesion(() => actualizar())},
+    "-",
+    {t: "Ajustes", f: abrirAjustes},
+    {t: "Cerrar sesión", f: requiereSesion(() => salir())}
+  ]},
+  {nombre: "Mensaje", items: [
+    {t: "Abrir", a: "Intro", f: enCorreo(() => { const m = mensajeSeleccionado(); if (m) abrirMensaje(m.id); else anunciar("No hay ningún mensaje seleccionado."); })},
+    {t: "Responder", a: "R", f: enCorreo(() => accion("responder"))},
+    {t: "Responder a todos", a: "T", f: enCorreo(() => accion("todos"))},
+    {t: "Reenviar", a: "F", f: enCorreo(() => accion("reenviar"))},
+    "-",
+    {t: "Archivar", a: "E", f: enCorreo(() => accion("archivar"))},
+    {t: "Enviar a la papelera", a: "Supr", f: enCorreo(() => accion("papelera"))},
+    {t: "Marcar como leído o no leído", a: "U", f: enCorreo(() => accion("noleido"))},
+    {t: "Destacar o quitar destacado", a: "S", f: enCorreo(() => accion("destacar"))},
+    "-",
+    {t: "Marcar o desmarcar mensaje", a: "Espacio", f: enCorreo(() => alternarMarca())},
+    {t: "Marcar todos", a: "Ctrl+A", f: enCorreo(() => marcarTodos())},
+    {t: "Quitar todas las marcas", a: "Esc", f: enCorreo(() => desmarcarTodos())}
+  ]},
+  {nombre: "Ir", items: [
+    {t: "Recibidos", f: irCarpeta("INBOX", "Recibidos")},
+    {t: "Destacados", f: irCarpeta("STARRED", "Destacados")},
+    {t: "Enviados", f: irCarpeta("SENT", "Enviados")},
+    {t: "Borradores", f: irCarpeta("DRAFT", "Borradores")},
+    {t: "Todos los mensajes", f: irCarpeta("", "Todos los mensajes")},
+    {t: "Spam", f: irCarpeta("SPAM", "Spam")},
+    {t: "Papelera", f: irCarpeta("TRASH", "Papelera")},
+    "-",
+    {t: "Lista de mensajes", f: enCorreo(() => { $("lector").hidden = true; abierto = null; if (opciones().length) seleccionar(indiceActual(), true); })},
+    {t: "Lista de carpetas", a: "C", f: enCorreo(() => { const b = document.querySelector('#carpetas button[aria-current="true"]') || document.querySelector("#carpetas button"); if (b) b.focus(); })},
+    {t: "Buscar", a: "/", f: enCorreo(() => $("buscar").focus())}
+  ]},
+  {nombre: "Contactos", items: [
+    {t: "Lista de direcciones", a: "L", f: requiereSesion(() => abrirContactos())},
+    {t: "Agregar contacto", f: requiereSesion(async () => { if ($("vistaContactos").hidden) await abrirContactos(); editarContacto(null); })},
+    {t: "Editar contacto seleccionado", a: "Intro", f: requiereSesion(() => { if ($("vistaContactos").hidden){ anunciar("Abre primero la lista de direcciones."); return; } const c = contactoActual(); if (c) editarContacto(c); })},
+    {t: "Escribir al contacto seleccionado", a: "E", f: requiereSesion(() => { if ($("vistaContactos").hidden){ anunciar("Abre primero la lista de direcciones."); return; } escribirAContacto(); })},
+    {t: "Borrar contacto o marcados", a: "Supr", f: requiereSesion(() => { if ($("vistaContactos").hidden){ anunciar("Abre primero la lista de direcciones."); return; } borrarContactos(); })},
+    {t: "Buscar contacto", f: requiereSesion(async () => { if ($("vistaContactos").hidden) await abrirContactos(); $("filtroContactos").focus(); })},
+    "-",
+    {t: "Volver al correo", a: "Esc", f: requiereSesion(() => volverAlCorreo())}
+  ]},
+  {nombre: "Ver", items: [
+    ...TEMAS.map(([id, n]) => ({t: n, radio: "tema", valor: id, f: () => ponerTema(id)})),
+    "-",
+    {t: "Aumentar tamaño de letra", a: "+", f: () => cambiarTam(2)},
+    {t: "Reducir tamaño de letra", a: "-", f: () => cambiarTam(-2)},
+    {t: "Tamaño de letra normal", a: "0", f: () => cambiarTam(0)},
+    "-",
+    {t: "Interlineado amplio", check: "interlineado", f: () => { ajustes.interlineado = !ajustes.interlineado; aplicarApariencia(); anunciar(ajustes.interlineado ? "Interlineado amplio activado." : "Interlineado normal."); }},
+    {t: "Letra Verdana más espaciada", check: "letra", f: () => { ajustes.letra = ajustes.letra === "normal" ? "grande-legible" : "normal"; aplicarApariencia(); anunciar(ajustes.letra === "normal" ? "Letra normal." : "Letra Verdana activada."); }},
+    "-",
+    {t: "Alternar versión HTML o texto del mensaje", f: requiereSesion(() => { if (!abierto){ anunciar("Abre primero un mensaje."); return; } $("btnFormato").click(); })},
+    {t: "Restablecer apariencia", f: () => { ajustes = Object.assign({}, AJ_DEF); aplicarApariencia(); anunciar("Apariencia restablecida."); }}
+  ]},
+  {nombre: "Ayuda", items: [
+    {t: "Atajos de teclado", a: "?", f: () => abrirAyuda()},
+    {t: "Acerca de Accesiblemail", f: acercaDe}
+  ]}
+];
+
+let focoAntesDeMenu = null;
+function construirMenus(){
+  const bar = $("menubar"); bar.innerHTML = "";
+  MENUS.forEach((m, i) => {
+    const li = document.createElement("li"); li.setAttribute("role", "none");
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "sec"; b.id = "mb-" + i;
+    b.setAttribute("role", "menuitem"); b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false");
+    b.tabIndex = i === 0 ? 0 : -1; b.textContent = m.nombre;
+    const ul = document.createElement("ul");
+    ul.className = "menu" + (i >= MENUS.length - 2 ? " derecha" : ""); ul.id = "menu-" + i;
+    ul.setAttribute("role", "menu"); ul.setAttribute("aria-labelledby", b.id); ul.hidden = true;
+    b.setAttribute("aria-controls", ul.id);
+    m.items.forEach(it => {
+      const l = document.createElement("li"); l.setAttribute("role", "none");
+      if (it === "-"){ l.setAttribute("role", "separator"); ul.appendChild(l); return; }
+      const x = document.createElement("button"); x.type = "button"; x.tabIndex = -1;
+      x.setAttribute("role", it.radio ? "menuitemradio" : it.check ? "menuitemcheckbox" : "menuitem");
+      x.appendChild(document.createTextNode(it.t));
+      if (it.a){ const s = document.createElement("span"); s.className = "atajo"; s.textContent = it.a; s.setAttribute("aria-hidden", "true"); x.appendChild(s); x.setAttribute("aria-keyshortcuts", it.a); }
+      x._item = it;
+      x.addEventListener("click", () => activarItem(x));
+      l.appendChild(x); ul.appendChild(l);
+    });
+    b.addEventListener("click", () => { if (ul.hidden) abrirMenu(i, 0); else cerrarMenus(true); });
+    b.addEventListener("keydown", ev => teclaBarra(ev, i));
+    ul.addEventListener("keydown", ev => teclaMenu(ev, i));
+    li.appendChild(b); li.appendChild(ul); bar.appendChild(li);
+  });
+}
+function botonesBarra(){ return Array.from($("menubar").querySelectorAll(':scope > li > [role="menuitem"]')); }
+function itemsMenu(ul){ return Array.from(ul.querySelectorAll('[role^="menuitem"]')).filter(x => !x.hidden); }
+function refrescarEstados(ul){
+  itemsMenu(ul).forEach(x => {
+    const it = x._item; if (!it) return;
+    if (it.radio) x.setAttribute("aria-checked", ajustes.tema === it.valor ? "true" : "false");
+    if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
+    if (it.check === "letra") x.setAttribute("aria-checked", ajustes.letra !== "normal" ? "true" : "false");
+  });
+}
+function irABarra(){
+  const activo = document.activeElement;
+  if (!activo || !activo.closest || !activo.closest("#menubar")) focoAntesDeMenu = activo;
+  const b = botonesBarra();
+  b.forEach((x, k) => x.tabIndex = k === 0 ? 0 : -1);
+  b[0].focus();
+  anunciar("");
+}
+function abrirMenu(i, cual){
+  const b = botonesBarra();
+  const activo = document.activeElement;
+  if (!activo || !activo.closest || !activo.closest("#menubar, .menu")) focoAntesDeMenu = activo;
+  cerrarMenus(false);
+  b.forEach((x, k) => x.tabIndex = k === i ? 0 : -1);
+  const ul = $("menu-" + i); ul.hidden = false; b[i].setAttribute("aria-expanded", "true");
+  refrescarEstados(ul);
+  const its = itemsMenu(ul);
+  (cual === -1 ? its[its.length - 1] : its[0]).focus();
+}
+function cerrarMenus(enfocarBarra){
+  let abiertoI = -1;
+  botonesBarra().forEach((x, k) => { if (x.getAttribute("aria-expanded") === "true") abiertoI = k; x.setAttribute("aria-expanded", "false"); $("menu-" + k).hidden = true; });
+  if (enfocarBarra && abiertoI >= 0) botonesBarra()[abiertoI].focus();
+}
+function volverDelMenu(){
+  cerrarMenus(false);
+  const f = focoAntesDeMenu;
+  if (f && document.contains(f) && f.offsetParent !== null) f.focus();
+  else if (!$("app").hidden && opciones().length) seleccionar(indiceActual(), true);
+}
+function activarItem(x){
+  const it = x._item;
+  volverDelMenu();
+  try { it.f(); } catch(e){ anunciar(errorTexto(e)); }
+}
+function teclaBarra(ev, i){
+  const b = botonesBarra(); const n = b.length;
+  switch (ev.key){
+    case "ArrowRight": ev.preventDefault(); b.forEach((x, k) => x.tabIndex = k === (i + 1) % n ? 0 : -1); b[(i + 1) % n].focus(); break;
+    case "ArrowLeft": ev.preventDefault(); b.forEach((x, k) => x.tabIndex = k === (i - 1 + n) % n ? 0 : -1); b[(i - 1 + n) % n].focus(); break;
+    case "Home": ev.preventDefault(); b[0].focus(); break;
+    case "End": ev.preventDefault(); b[n - 1].focus(); break;
+    case "ArrowDown": case "Enter": case " ": ev.preventDefault(); abrirMenu(i, 0); break;
+    case "ArrowUp": ev.preventDefault(); abrirMenu(i, -1); break;
+    case "Escape": ev.preventDefault(); volverDelMenu(); break;
+    default: {
+      if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey){
+        const k = b.findIndex(x => sinAcentos(x.textContent).startsWith(sinAcentos(ev.key)));
+        if (k >= 0){ ev.preventDefault(); abrirMenu(k, 0); }
+      }
+    }
+  }
+  ev.stopPropagation();
+}
+function teclaMenu(ev, i){
+  const ul = $("menu-" + i); const its = itemsMenu(ul); const n = MENUS.length;
+  const j = its.indexOf(document.activeElement);
+  switch (ev.key){
+    case "ArrowDown": ev.preventDefault(); its[(j + 1) % its.length].focus(); break;
+    case "ArrowUp": ev.preventDefault(); its[(j - 1 + its.length) % its.length].focus(); break;
+    case "Home": ev.preventDefault(); its[0].focus(); break;
+    case "End": ev.preventDefault(); its[its.length - 1].focus(); break;
+    case "ArrowRight": ev.preventDefault(); abrirMenu((i + 1) % n, 0); break;
+    case "ArrowLeft": ev.preventDefault(); abrirMenu((i - 1 + n) % n, 0); break;
+    case "Escape": ev.preventDefault(); cerrarMenus(true); break;
+    case "Tab": cerrarMenus(false); break;
+    case "Enter": case " ": ev.preventDefault(); if (j >= 0) activarItem(its[j]); break;
+    default: {
+      if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey){
+        const q = sinAcentos(ev.key);
+        for (let k = 1; k <= its.length; k++){
+          const x = its[(j + k) % its.length];
+          if (sinAcentos(x.firstChild.textContent).startsWith(q)){ ev.preventDefault(); x.focus(); break; }
+        }
+      }
+    }
+  }
+  ev.stopPropagation();
+}
+/* Menú «Más acciones» del mensaje abierto */
+function abrirMasAcciones(){
+  const ul = $("menuMensaje"); focoAntesDeMenu = $("btnMasAcciones");
+  ul.hidden = false; $("btnMasAcciones").setAttribute("aria-expanded", "true");
+  itemsMenu(ul)[0].focus();
+}
+function cerrarMasAcciones(enfocar){
+  $("menuMensaje").hidden = true; $("btnMasAcciones").setAttribute("aria-expanded", "false");
+  if (enfocar) $("btnMasAcciones").focus();
+}
+$("btnMasAcciones").addEventListener("click", () => { if ($("menuMensaje").hidden) abrirMasAcciones(); else cerrarMasAcciones(true); });
+$("btnMasAcciones").addEventListener("keydown", ev => { if (ev.key === "ArrowDown"){ ev.preventDefault(); abrirMasAcciones(); } });
+$("menuMensaje").addEventListener("keydown", ev => {
+  const its = itemsMenu($("menuMensaje")); const j = its.indexOf(document.activeElement);
+  if (ev.key === "ArrowDown"){ ev.preventDefault(); its[(j + 1) % its.length].focus(); }
+  else if (ev.key === "ArrowUp"){ ev.preventDefault(); its[(j - 1 + its.length) % its.length].focus(); }
+  else if (ev.key === "Home"){ ev.preventDefault(); its[0].focus(); }
+  else if (ev.key === "End"){ ev.preventDefault(); its[its.length - 1].focus(); }
+  else if (ev.key === "Escape"){ ev.preventDefault(); cerrarMasAcciones(true); }
+  else if (ev.key === "Tab"){ cerrarMasAcciones(false); }
+  ev.stopPropagation();
+});
+$("menuMensaje").addEventListener("click", ev => { if (ev.target.closest('[role="menuitem"]')) cerrarMasAcciones(true); }, true);
+
+/* Cerrar menús al hacer clic fuera */
+document.addEventListener("click", ev => {
+  if (!ev.target.closest("#menubar")) cerrarMenus(false);
+  if (!ev.target.closest("#btnMasAcciones, #menuMensaje")) cerrarMasAcciones(false);
+});
+/* Alt+M desde cualquier parte; +, -, 0 para el tamaño de letra */
+document.addEventListener("keydown", ev => {
+  if (ev.altKey && !ev.ctrlKey && (ev.key === "m" || ev.key === "M")){
+    if (document.querySelector("dialog[open]")) return;
+    ev.preventDefault(); ev.stopPropagation(); irABarra(); return;
+  }
+  if (ev.ctrlKey || ev.altKey || ev.metaKey || escribiendo(ev.target) || document.querySelector("dialog[open]")) return;
+  if (ev.target.closest && ev.target.closest("#menubar, .menu")) return;
+  if (ev.key === "+"){ ev.preventDefault(); cambiarTam(2); }
+  else if (ev.key === "-"){ ev.preventDefault(); cambiarTam(-2); }
+  else if (ev.key === "0"){ ev.preventDefault(); cambiarTam(0); }
+  else if ((ev.key === "m" || ev.key === "M") && !(ev.target.closest && ev.target.closest("#dlgRedactar"))){ ev.preventDefault(); ev.stopPropagation(); irABarra(); }
+}, true);
+construirMenus();
 
 /* ===================== INICIO ===================== */
 (function(){
