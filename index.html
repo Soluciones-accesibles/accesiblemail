@@ -225,6 +225,8 @@ section.caja{max-width:900px;padding:16px}
     <li>N: redactar mensaje nuevo.</li>
     <li>R: responder. T: responder a todos. F: reenviar.</li>
     <li>E: archivar. Supr: enviar a la papelera.</li>
+    <li>Espacio: marcar o desmarcar el mensaje. Control+A: marcar todos los de la lista. Escape: quitar todas las marcas.</li>
+    <li>Con mensajes marcados, Supr los envía todos a la papelera y E los archiva todos; la app pide confirmación y basta con pulsar Intro.</li>
     <li>U: marcar como leído o no leído. S: destacar o quitar destacado.</li>
     <li>/: ir a buscar. C: ir a las carpetas. A: actualizar.</li>
     <li>?: esta ayuda.</li>
@@ -264,6 +266,7 @@ let etiquetas = {};          // id -> nombre visible
 let carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
 let siguientePagina = null;
 let mensajes = [];           // resumen de la lista
+let marcados = new Set();    // ids marcados con Espacio
 let abierto = null;          // mensaje completo abierto
 let redaccion = null;        // datos de respuesta/reenvío
 let adjuntosNuevos = [];     // File[]
@@ -491,7 +494,7 @@ function marcarCarpeta(){
 /* ===================== LISTA DE MENSAJES ===================== */
 async function abrirCarpeta(carpeta, enfocar){
   carpetaActual = carpeta;
-  siguientePagina = null; mensajes = [];
+  siguientePagina = null; mensajes = []; marcados.clear();
   $("lista").innerHTML = "";
   $("lector").hidden = true; abierto = null;
   $("tituloLista").textContent = carpeta.q ? "Resultados de: " + carpeta.q : carpeta.nombre;
@@ -535,7 +538,7 @@ function textoOpcion(m){
   const enviado = carpetaActual.id === "SENT" || carpetaActual.id === "DRAFT";
   const quien = enviado ? "Para: " + nombreVisible(cabecera(m, "To")) : nombreVisible(cabecera(m, "From"));
   const asunto = cabecera(m, "Subject") || "(sin asunto)";
-  let t = "";
+  let t = marcados.has(m.id) ? "Marcado. " : "";
   if (l.includes("UNREAD")) t += "No leído. ";
   if (l.includes("STARRED")) t += "Destacado. ";
   t += quien + ". " + asunto + ". " + fechaCorta(Number(m.internalDate));
@@ -739,6 +742,7 @@ async function cambiarEtiquetas(id, agregar, quitar, silencioso){
 function quitarDeLista(id, aviso){
   const i = mensajes.findIndex(m => m.id === id);
   if (i >= 0){ mensajes.splice(i, 1); const op = $("m-" + id); if (op) op.remove(); }
+  marcados.delete(id);
   $("lector").hidden = true; abierto = null;
   anunciar(aviso);
   if (mensajes.length) seleccionar(Math.min(i, mensajes.length - 1), true);
@@ -746,7 +750,57 @@ function quitarDeLista(id, aviso){
 }
 function objetivo(){ return abierto || mensajeSeleccionado(); }
 
+/* ---------- Marcar varios mensajes ---------- */
+function cantidad(n){ return n === 1 ? "1 mensaje" : n + " mensajes"; }
+function alternarMarca(){
+  const m = mensajeSeleccionado(); if (!m) return;
+  if (marcados.has(m.id)) marcados.delete(m.id); else marcados.add(m.id);
+  const op = $("m-" + m.id); if (op) actualizarOpcion(op, m);
+  anunciar((marcados.has(m.id) ? "Marcado. " : "Desmarcado. ") + (marcados.size === 1 ? "1 mensaje marcado en total." : marcados.size ? marcados.size + " mensajes marcados en total." : "Ninguno marcado."));
+}
+function marcarTodos(){
+  mensajes.forEach(m => marcados.add(m.id));
+  mensajes.forEach(m => { const op = $("m-" + m.id); if (op) actualizarOpcion(op, m); });
+  anunciar(mensajes.length === 1 ? "Marcado el único mensaje de la lista." : "Marcados los " + mensajes.length + " mensajes de la lista.");
+}
+function desmarcarTodos(){
+  const ids = Array.from(marcados); marcados.clear();
+  ids.forEach(id => { const m = mensajes.find(x => x.id === id); const op = $("m-" + id); if (m && op) actualizarOpcion(op, m); });
+  anunciar("Se quitaron todas las marcas.");
+}
+async function accionMarcados(tipo){
+  const ids = mensajes.filter(m => marcados.has(m.id)).map(m => m.id);
+  if (!ids.length) return;
+  const verbo = tipo === "papelera" ? "Enviar a la papelera" : "Archivar";
+  if (!confirm("¿" + verbo + " " + (ids.length === 1 ? "el mensaje marcado" : "los " + ids.length + " mensajes marcados") + "?")){ seleccionar(indiceActual(), true); return; }
+  anunciar("Procesando " + cantidad(ids.length) + "…");
+  try {
+    if (tipo === "papelera"){
+      for (let k = 0; k < ids.length; k += 10)
+        await Promise.all(ids.slice(k, k + 10).map(id => api("messages/" + id + "/trash", {method: "POST"})));
+    } else {
+      await api("messages/batchModify", {method: "POST", json: {ids, removeLabelIds: ["INBOX"]}});
+    }
+    const quitarVista = tipo === "papelera" || (carpetaActual.id === "INBOX" && !carpetaActual.q);
+    let primero = mensajes.length;
+    if (quitarVista){
+      ids.forEach(id => {
+        const i = mensajes.findIndex(m => m.id === id);
+        if (i >= 0){ primero = Math.min(primero, i); mensajes.splice(i, 1); const op = $("m-" + id); if (op) op.remove(); }
+      });
+    } else {
+      ids.forEach(id => { const m = mensajes.find(x => x.id === id); if (m) m.labelIds = (m.labelIds || []).filter(l => l !== "INBOX"); });
+    }
+    marcados.clear();
+    mensajes.forEach(m => { const op = $("m-" + m.id); if (op) actualizarOpcion(op, m); });
+    anunciar(ids.length === 1 ? (tipo === "papelera" ? "1 mensaje enviado a la papelera." : "1 mensaje archivado.") : ids.length + (tipo === "papelera" ? " mensajes enviados a la papelera." : " mensajes archivados."));
+    if (mensajes.length) seleccionar(quitarVista ? Math.min(primero, mensajes.length - 1) : indiceActual(), true);
+    else $("buscar").focus();
+  } catch(e){ if (token) anunciar("No se completó: " + errorTexto(e) + " Pulsa Actualizar para ver el estado real."); }
+}
+
 async function accion(nombre){
+  if (!abierto && marcados.size && (nombre === "papelera" || nombre === "archivar")) return accionMarcados(nombre);
   const m = objetivo();
   if (!m && nombre !== "nuevo"){ anunciar("No hay ningún mensaje seleccionado."); return; }
   try {
@@ -1080,6 +1134,7 @@ function atajo(ev){
 }
 
 $("lista").addEventListener("keydown", ev => {
+  ev.stopPropagation(); // la lista maneja sus propias teclas
   const ops = opciones(); if (!ops.length) return;
   let i = indiceActual();
   switch (ev.key){
@@ -1091,7 +1146,13 @@ $("lista").addEventListener("keydown", ev => {
     case "PageUp": i -= 10; break;
     case "Enter": case "o": case "O":
       ev.preventDefault(); { const m = mensajeSeleccionado(); if (m) abrirMensaje(m.id); } return;
+    case " ":
+      ev.preventDefault(); alternarMarca(); return;
+    case "Escape":
+      if (marcados.size){ ev.preventDefault(); desmarcarTodos(); }
+      return;
     default:
+      if (ev.ctrlKey && (ev.key === "a" || ev.key === "A")){ ev.preventDefault(); marcarTodos(); return; }
       if (atajo(ev)) ev.preventDefault();
       return;
   }
