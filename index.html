@@ -206,6 +206,7 @@ section.caja{max-width:900px;padding:16px}
       </div>
       <div id="zonaAdjuntos" hidden>
         <h3 id="tituloAdjuntos">Adjuntos</h3>
+        <button type="button" id="btnDescargarTodo" class="sec" hidden>Descargar todo</button>
         <ul id="adjuntos"></ul>
       </div>
       <h3>Contenido</h3>
@@ -311,7 +312,10 @@ section.caja{max-width:900px;padding:16px}
     <li>?: esta ayuda.</li>
   </ul>
   <h3>En el mensaje abierto</h3>
-  <ul><li>Escape: volver a la lista.</li></ul>
+  <ul>
+    <li>Escape: volver a la lista.</li>
+    <li>Si el mensaje trae varios adjuntos, el botón «Descargar todo» está antes de la lista de adjuntos. También está en el menú Mensaje, como «Descargar todos los adjuntos».</li>
+  </ul>
   <h3>Contactos</h3>
   <ul>
     <li>L: abrir la libreta de contactos (Mis contactos de Google). Escape: volver al correo.</li>
@@ -898,6 +902,9 @@ async function abrirMensaje(id){
     const ul = $("adjuntos"); ul.innerHTML = "";
     $("zonaAdjuntos").hidden = !contenido.adjuntos.length;
     $("tituloAdjuntos").textContent = "Adjuntos (" + contenido.adjuntos.length + ")";
+    const varios = contenido.adjuntos.length > 1;
+    $("btnDescargarTodo").hidden = !varios;
+    if (varios) $("btnDescargarTodo").textContent = "Descargar todo (" + contenido.adjuntos.length + " archivos, " + tamano(contenido.adjuntos.reduce((s, a) => s + a.tam, 0)) + ")";
     contenido.adjuntos.forEach(a => {
       const li = document.createElement("li");
       const b = document.createElement("button");
@@ -920,18 +927,47 @@ async function obtenerBytesAdjunto(idMsg, a){
   const r = await api("messages/" + idMsg + "/attachments/" + a.attachmentId);
   return b64urlABytes(r.data);
 }
+function guardarArchivo(bytes, a){
+  const url = URL.createObjectURL(new Blob([bytes], {type: a.tipo || "application/octet-stream"}));
+  const enlace = document.createElement("a");
+  enlace.href = url; enlace.download = a.nombre;
+  document.body.appendChild(enlace); enlace.click(); enlace.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 async function descargarAdjunto(idMsg, a){
   anunciar("Descargando " + a.nombre + "…");
   try {
-    const bytes = await obtenerBytesAdjunto(idMsg, a);
-    const url = URL.createObjectURL(new Blob([bytes], {type: a.tipo || "application/octet-stream"}));
-    const enlace = document.createElement("a");
-    enlace.href = url; enlace.download = a.nombre;
-    document.body.appendChild(enlace); enlace.click(); enlace.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    guardarArchivo(await obtenerBytesAdjunto(idMsg, a), a);
     anunciar(a.nombre + " descargado. Búscalo en la carpeta de descargas.");
   } catch(e){ if (token) anunciar("No se pudo descargar: " + errorTexto(e)); }
 }
+// Baja todos los adjuntos del mensaje abierto, uno tras otro. Si uno falla, sigue con los demás.
+let descargandoTodo = false;
+async function descargarTodo(){
+  if (!abierto || !abierto.contenido){ anunciar("Abre primero un mensaje."); return; }
+  if (descargandoTodo){ anunciar("Ya se están descargando los adjuntos. Espera a que termine."); return; }
+  const idMsg = abierto.id, lista = abierto.contenido.adjuntos.slice();
+  if (!lista.length){ anunciar("Este mensaje no tiene adjuntos."); return; }
+  if (lista.length === 1) return descargarAdjunto(idMsg, lista[0]);
+  descargandoTodo = true;
+  const fallidos = []; let ultimoError = "";
+  anunciar("Descargando " + lista.length + " archivos…");
+  try {
+    for (const a of lista){
+      try {
+        guardarArchivo(await obtenerBytesAdjunto(idMsg, a), a);
+        await new Promise(ok => setTimeout(ok, 400)); // pausa para que el navegador no pierda ninguna descarga
+      } catch(e){
+        if (!token) return; // la sesión venció; la app ya lo avisó
+        fallidos.push(a.nombre); ultimoError = errorTexto(e);
+      }
+    }
+  } finally { descargandoTodo = false; }
+  const bien = lista.length - fallidos.length;
+  if (!fallidos.length) anunciar("Listo: " + bien + " archivos enviados a la carpeta de descargas. Si el navegador pide permiso para descargar varios archivos, elige Permitir.");
+  else anunciar("Se descargaron " + bien + " de " + lista.length + " archivos. No se pudo descargar: " + fallidos.join(", ") + ". " + ultimoError);
+}
+$("btnDescargarTodo").addEventListener("click", descargarTodo);
 
 /* ===================== ACCIONES ===================== */
 async function cambiarEtiquetas(id, agregar, quitar, silencioso){
@@ -1717,6 +1753,7 @@ const MENUS = [
     {t: "Marcar como leído o no leído", a: "U", f: enCorreo(() => accion("noleido"))},
     {t: "Destacar o quitar destacado", a: "S", f: enCorreo(() => accion("destacar"))},
     {t: "Traducir al español o ver original", a: "I", f: enCorreo(() => traducirMensaje())},
+    {t: "Descargar todos los adjuntos", f: enCorreo(() => descargarTodo())},
     "-",
     {t: "Marcar o desmarcar mensaje", a: "Espacio", f: enCorreo(() => alternarMarca())},
     {t: "Marcar todos", a: "Ctrl+A", f: enCorreo(() => marcarTodos())},
