@@ -246,6 +246,7 @@ section.caja{max-width:900px;padding:16px}
       <button id="btnCancelarContacto" type="button" class="sec">Cancelar (Esc)</button>
     </div>
   </form>
+  <p class="estadoDialogo" role="status" aria-live="polite"></p>
 </dialog>
 
 <!-- ============ REDACTAR ============ -->
@@ -273,8 +274,8 @@ section.caja{max-width:900px;padding:16px}
       <textarea id="txtCuerpo"></textarea>
     </div>
     <div class="campo">
-      <label for="inpArchivos">Adjuntar archivos</label>
-      <input id="inpArchivos" type="file" multiple>
+      <button id="btnAdjuntar" type="button" class="sec" aria-describedby="tituloListaAdj">Adjuntar archivos…</button>
+      <input id="inpArchivos" type="file" multiple hidden>
     </div>
     <h3 id="tituloListaAdj">Archivos adjuntos: ninguno</h3>
     <ul id="listaAdjRedactar" aria-labelledby="tituloListaAdj"></ul>
@@ -284,6 +285,7 @@ section.caja{max-width:900px;padding:16px}
       <button id="btnCancelar" type="button" class="sec">Descartar</button>
     </div>
   </form>
+  <p class="estadoDialogo" role="status" aria-live="polite"></p>
 </dialog>
 
 <!-- ============ AYUDA ============ -->
@@ -364,9 +366,9 @@ const $ = id => document.getElementById(id);
 
 /* ===================== ANUNCIOS ===================== */
 function anunciar(texto){
-  const e = $("estado");
-  e.textContent = "";
-  setTimeout(() => { e.textContent = texto; }, 50);
+  document.querySelectorAll("#estado, .estadoDialogo").forEach(e => { e.textContent = ""; });
+  // Con un diálogo modal abierto, el resto de la página queda inerte y NVDA no lee #estado: se usa el aviso del propio diálogo.
+  setTimeout(() => { (document.querySelector("dialog[open] .estadoDialogo") || $("estado")).textContent = texto; }, 50);
 }
 function errorTexto(err){
   const t = err && err.message ? err.message : String(err);
@@ -1198,7 +1200,7 @@ function pintarAdjuntosRedaccion(){
     li.appendChild(document.createTextNode(a.nombre + " (" + tamano(a.tam) + ", del mensaje original) "));
     const b = document.createElement("button"); b.type = "button"; b.className = "sec";
     b.textContent = "Quitar " + a.nombre;
-    b.addEventListener("click", () => { orig.splice(i, 1); pintarAdjuntosRedaccion(); anunciar("Se quitó " + a.nombre + "."); $("inpArchivos").focus(); });
+    b.addEventListener("click", () => { orig.splice(i, 1); pintarAdjuntosRedaccion(); anunciar("Se quitó " + a.nombre + "."); $("btnAdjuntar").focus(); });
     li.appendChild(b); ul.appendChild(li);
   });
   adjuntosNuevos.forEach((f, i) => {
@@ -1206,7 +1208,7 @@ function pintarAdjuntosRedaccion(){
     li.appendChild(document.createTextNode(f.name + " (" + tamano(f.size) + ") "));
     const b = document.createElement("button"); b.type = "button"; b.className = "sec";
     b.textContent = "Quitar " + f.name;
-    b.addEventListener("click", () => { adjuntosNuevos.splice(i, 1); pintarAdjuntosRedaccion(); anunciar("Se quitó " + f.name + "."); $("inpArchivos").focus(); });
+    b.addEventListener("click", () => { adjuntosNuevos.splice(i, 1); pintarAdjuntosRedaccion(); anunciar("Se quitó " + f.name + "."); $("btnAdjuntar").focus(); });
     li.appendChild(b); ul.appendChild(li);
   });
   const total = orig.length + adjuntosNuevos.length;
@@ -1715,6 +1717,10 @@ $("formBuscar").addEventListener("submit", ev => {
   if (!q){ abrirCarpeta({id: "INBOX", nombre: "Recibidos", q: ""}, true); return; }
   abrirCarpeta({id: "", nombre: "Búsqueda", q}, true);
 });
+// Botón propio: el control de archivos del navegador siempre diría «0 archivos» porque se vacía tras cada selección.
+$("btnAdjuntar").addEventListener("click", () => $("inpArchivos").click());
+// Cancelar el cuadro de Windows no debe llegar al diálogo, que lo tomaría como Escape (descartar el mensaje).
+$("inpArchivos").addEventListener("cancel", ev => ev.stopPropagation());
 $("inpArchivos").addEventListener("change", ev => {
   const nuevos = Array.from(ev.target.files || []);
   adjuntosNuevos.push(...nuevos);
