@@ -198,6 +198,7 @@ section.caja{max-width:900px;padding:16px}
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="papelera">Enviar a la papelera<span class="atajo" aria-hidden="true">Supr</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="noleido">Marcar como no leído<span class="atajo" aria-hidden="true">U</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="destacar" id="btnDestacar">Destacar (S)</button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" id="btnTraducir">Traducir al español<span class="atajo" aria-hidden="true">I</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" id="btnFormato" hidden>Ver versión HTML</button></li>
           </ul>
         </span>
@@ -304,6 +305,7 @@ section.caja{max-width:900px;padding:16px}
     <li>Espacio: marcar o desmarcar el mensaje. Control+A: marcar todos los de la lista. Escape: quitar todas las marcas.</li>
     <li>Con mensajes marcados, Supr los envía todos a la papelera y E los archiva todos; la app pide confirmación y basta con pulsar Intro.</li>
     <li>U: marcar como leído o no leído. S: destacar o quitar destacado.</li>
+    <li>I: traducir el mensaje al español; otra vez I para ver el original.</li>
     <li>/: ir a buscar. C: ir a las carpetas. A: actualizar.</li>
     <li>Tecla Aplicaciones o Shift+F10: menú de opciones del mensaje (abrir, responder, reenviar, archivar, papelera, marcar…).</li>
     <li>?: esta ayuda.</li>
@@ -781,6 +783,100 @@ function pintarCuerpo(){
   const ambos = !!(texto && html);
   $("btnFormato").hidden = !ambos;
   $("btnFormato").textContent = formatoHTML ? "Ver versión de texto" : "Ver versión HTML";
+  c.removeAttribute("lang");
+  if (abierto) abierto.traducido = false;
+  const bt = $("btnTraducir"); if (bt) bt.firstChild.textContent = "Traducir al español";
+}
+
+/* ===================== TRADUCCIÓN ===================== */
+// Usa el traductor integrado de Chrome (funciona en la computadora, sin enviar el correo a nadie).
+// Si el navegador no lo tiene, ofrece abrir el texto en Google Traductor.
+let traductores = {};
+let detector = null;
+function textoVisibleCuerpo(){ return ($("cuerpo").innerText || $("cuerpo").textContent || "").trim(); }
+function nodosDeTexto(raiz){
+  const res = [];
+  const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT, {acceptNode: n => /\p{L}{2,}/u.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT});
+  let n; while ((n = w.nextNode())) res.push(n);
+  return res;
+}
+async function detectarIdioma(texto){
+  try {
+    if (!("LanguageDetector" in self)) return "en";
+    if (!detector) detector = await LanguageDetector.create();
+    const r = await detector.detect(texto.slice(0, 2000));
+    return (r && r[0] && r[0].detectedLanguage) || "en";
+  } catch(e){ return "en"; }
+}
+async function traducirMensaje(){
+  if (!abierto){
+    const m = mensajeSeleccionado();
+    if (!m){ anunciar("No hay ningún mensaje seleccionado."); return; }
+    await abrirMensaje(m.id);
+    if (!abierto) return;
+  }
+  if (abierto.traducido){ pintarCuerpo(); anunciar("Mostrando el mensaje original."); $("tituloMensaje").focus(); return; }
+  const texto = textoVisibleCuerpo();
+  if (!texto){ anunciar("El mensaje no tiene texto para traducir."); return; }
+  if (!("Translator" in self)){
+    const url = "https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(texto.slice(0, 4500));
+    window.open(url, "_blank", "noopener");
+    anunciar("Este navegador no tiene traductor integrado. Se abrió Google Traductor en una pestaña nueva" + (texto.length > 4500 ? " con el comienzo del mensaje." : "."));
+    return;
+  }
+  anunciar("Traduciendo…");
+  try {
+    const origen = await detectarIdioma(texto);
+    if (origen === "es"){ anunciar("El mensaje ya está en español."); return; }
+    const disp = await Translator.availability({sourceLanguage: origen, targetLanguage: "es"});
+    if (disp === "unavailable"){ anunciar("El traductor integrado no puede traducir este idioma (" + origen + ") al español."); return; }
+    if (!traductores[origen]){
+      let ultimo = -1;
+      traductores[origen] = await Translator.create({sourceLanguage: origen, targetLanguage: "es",
+        monitor(m){ m.addEventListener("downloadprogress", e => { const pct = Math.round(e.loaded * 100); if (pct - ultimo >= 25){ ultimo = pct; anunciar("Descargando el traductor la primera vez: " + pct + " %"); } }); }});
+    }
+    const tr = traductores[origen];
+    const id = abierto.id;
+    const cache = new Map();
+    const trad = async t => { if (!cache.has(t)) cache.set(t, await tr.translate(t)); return cache.get(t); };
+    // Bloques sin enlaces: se traducen enteros (mejor calidad). Bloques con enlaces: por partes, para no perder los enlaces.
+    const BLOQUES = "p,div,li,blockquote,pre";
+    const bloques = Array.from($("cuerpo").querySelectorAll(BLOQUES)).filter(el => !el.querySelector("p,div,li,blockquote,pre") && /\p{L}{2,}/u.test(el.textContent));
+    let cuenta = 0;
+    for (const el of bloques){
+      if (!abierto || abierto.id !== id) return; // el usuario abrió otro mensaje
+      if (++cuenta > 600) break;
+      if (!el.querySelector("a,br,b,i,em,u,strong")){
+        const t = el.textContent.trim();
+        el.textContent = await trad(t);
+      } else {
+        for (const n of nodosDeTexto(el)){
+          const original = n.nodeValue, limpio = original.trim();
+          n.nodeValue = original.replace(limpio, await trad(limpio));
+        }
+      }
+    }
+    // Texto suelto que no esté dentro de un bloque
+    for (const n of nodosDeTexto($("cuerpo"))){
+      if (n.parentElement.closest(BLOQUES)) continue;
+      const original = n.nodeValue, limpio = original.trim();
+      n.nodeValue = original.replace(limpio, await trad(limpio));
+    }
+    const asunto = cabecera(abierto, "Subject");
+    if (asunto){
+      const p = document.createElement("p"); const b = document.createElement("strong");
+      b.textContent = "Asunto traducido: "; p.appendChild(b);
+      p.appendChild(document.createTextNode(await tr.translate(asunto)));
+      $("cuerpo").prepend(p);
+    }
+    $("cuerpo").setAttribute("lang", "es");
+    abierto.traducido = true;
+    const bt = $("btnTraducir"); if (bt) bt.firstChild.textContent = "Ver original";
+    anunciar("Mensaje traducido al español. Traducción automática; puede tener errores.");
+    $("tituloMensaje").focus();
+  } catch(e){
+    anunciar("No se pudo traducir: " + errorTexto(e));
+  }
 }
 
 async function abrirMensaje(id){
@@ -1238,6 +1334,7 @@ function atajo(ev){
     e: () => accion("archivar"), u: () => accion("noleido"), s: () => accion("destacar"), a: () => actualizar(),
     c: () => { const b = document.querySelector('#carpetas button[aria-current="true"]') || document.querySelector("#carpetas button"); if (b) b.focus(); },
     l: () => abrirContactos(),
+    i: () => traducirMensaje(),
     "/": () => $("buscar").focus(), "?": () => abrirAyuda()};
   if (k === "Delete"){ accion("papelera"); return true; }
   const f = mapa[k.toLowerCase()];
@@ -1538,6 +1635,7 @@ $("btnMas").addEventListener("click", () => cargarPagina(true));
 $("btnVolver").addEventListener("click", volverALista);
 $("btnFormato").addEventListener("click", () => { formatoHTML = !formatoHTML; pintarCuerpo(); anunciar(formatoHTML ? "Mostrando versión HTML." : "Mostrando versión de texto."); });
 document.querySelectorAll("#lector [data-accion]").forEach(b => b.addEventListener("click", () => accion(b.dataset.accion)));
+$("btnTraducir").addEventListener("click", () => traducirMensaje());
 $("formBuscar").addEventListener("submit", ev => {
   ev.preventDefault();
   const q = $("buscar").value.trim();
@@ -1618,6 +1716,7 @@ const MENUS = [
     {t: "Enviar a la papelera", a: "Supr", f: enCorreo(() => accion("papelera"))},
     {t: "Marcar como leído o no leído", a: "U", f: enCorreo(() => accion("noleido"))},
     {t: "Destacar o quitar destacado", a: "S", f: enCorreo(() => accion("destacar"))},
+    {t: "Traducir al español o ver original", a: "I", f: enCorreo(() => traducirMensaje())},
     "-",
     {t: "Marcar o desmarcar mensaje", a: "Espacio", f: enCorreo(() => alternarMarca())},
     {t: "Marcar todos", a: "Ctrl+A", f: enCorreo(() => marcarTodos())},
@@ -1868,6 +1967,7 @@ function opcionesContextoMensaje(){
     {t: "Enviar a la papelera" + marc, a: "Supr", f: () => accion("papelera")},
     {t: l.includes("UNREAD") ? "Marcar como leído" : "Marcar como no leído", a: "U", f: () => accion("noleido")},
     {t: l.includes("STARRED") ? "Quitar destacado" : "Destacar", a: "S", f: () => accion("destacar")},
+    {t: "Traducir al español", a: "I", f: () => traducirMensaje()},
     "-",
     {t: marcados.has(m.id) ? "Desmarcar este mensaje" : "Marcar este mensaje", a: "Espacio", f: () => alternarMarca()},
     {t: "Marcar todos", a: "Ctrl+A", f: () => marcarTodos()},
