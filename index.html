@@ -331,7 +331,7 @@ section.caja{max-width:900px;padding:16px}
   </ul>
   <h3>Al redactar</h3>
   <ul>
-    <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo: aparecen sugerencias de tus contactos. Flechas para elegir, Intro para insertar, Escape para cerrarlas.</li>
+    <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo y haz una pausa: la app dice la primera sugerencia, tomada de tus contactos y de las personas a quienes ya escribiste. Intro la agrega; con flecha abajo y arriba eliges otra; Escape cierra las sugerencias. Después puedes escribir otro nombre para agregar más destinatarios.</li>
     <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
   </ul>
   <h3>Búsqueda</h3>
@@ -359,7 +359,7 @@ const LIMITE_ADJUNTOS = 24 * 1024 * 1024;
 let clienteToken = null;
 let token = null;            // {valor, vence}
 let miCorreo = "";
-let contactos = [];          // {nombre, correo, clave}
+let contactos = [];          // {nombre, correo, clave, peso}: lo que se sugiere al escribir direcciones
 let etiquetas = {};          // id -> nombre visible
 let carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
 let siguientePagina = null;
@@ -566,6 +566,7 @@ function correoValido(c){ return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(c); }
 async function arrancar(sinContactos){
   $("inicio").hidden = true; $("app").hidden = false; $("barraPrincipal").hidden = false;
   anunciar("Conectando con Gmail…");
+  deGoogle = new Map(); aprendidos = new Map(); contactos = []; fallaContactos = "";
   try {
     // Cuenta, carpetas y mensajes se piden a la vez para que la lista aparezca antes.
     await Promise.all([
@@ -576,8 +577,9 @@ async function arrancar(sinContactos){
       cargarCarpetas(),
       abrirCarpeta(carpetaActual, true)
     ]);
-    if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; no habrá sugerencias al escribir direcciones.");
-    else cargarContactos();
+    if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; al escribir direcciones solo se sugerirán las de tus correos.");
+    else await cargarContactos();
+    aprenderDeEnviados();
   } catch(e){ if (token) anunciar(errorTexto(e)); }
 }
 
@@ -650,6 +652,7 @@ async function cargarPagina(enfocar){
       const grupo = await Promise.all(ids.slice(k, k + 25).map(id => api("messages/" + id + meta)));
       if (carga !== cargaEnCurso) return;
       grupo.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
+      aprenderDeLista(grupo);
       if (k === 0 && enfocar) seleccionar(primeroNuevo, true);
     }
     $("btnMas").textContent = "Cargar " + porPagina + " mensajes más";
@@ -1167,7 +1170,7 @@ function abrirRedaccion(datos){
   $("inpAsunto").value = redaccion.asunto || "";
   $("txtCuerpo").value = redaccion.cuerpo || "";
   $("inpArchivos").value = "";
-  $("errRedactar").textContent = "";
+  $("errRedactar").textContent = ""; avisoContactosDado = false;
   pintarAdjuntosRedaccion();
   $("dlgRedactar").showModal();
   if (redaccion.tipo === "reenviar" || !redaccion.para) $("inpPara").focus();
@@ -1313,6 +1316,7 @@ async function enviar(){
     const datos = {raw};
     if (redaccion.threadId) datos.threadId = redaccion.threadId;
     await api("messages/send", {method: "POST", json: datos});
+    para.concat(cc, cco).forEach(d => aprender(d, 1)); rehacerContactos();
     cerrarRedaccion(true);
     anunciar("Mensaje enviado.");
   } catch(e){
@@ -1336,6 +1340,9 @@ function cerrarRedaccion(forzar){
 }
 
 /* ===================== CONTACTOS Y SUGERENCIAS ===================== */
+let deGoogle = new Map();   // correo -> {nombre, correo}: contactos de Google
+let aprendidos = new Map(); // correo -> {nombre, correo, peso}: direcciones vistas en los correos (solo en memoria)
+let fallaContactos = "", avisoContactosDado = false;
 async function cargarContactos(){
   const lista = new Map();
   const agregar = (p) => {
@@ -1343,25 +1350,68 @@ async function cargarContactos(){
     (p.emailAddresses || []).forEach(e => {
       const c = (e.value || "").trim(); if (!c) return;
       const k = c.toLowerCase();
-      if (!lista.has(k) || (!lista.get(k).nombre && nombre)) lista.set(k, {nombre, correo: c, clave: sinAcentos(nombre + " " + c)});
+      if (!lista.has(k) || (!lista.get(k).nombre && nombre)) lista.set(k, {nombre, correo: c});
     });
   };
-  try {
+  const leer = async (url, campo) => {
     let pt = "";
     do {
-      const r = await api("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses&pageSize=1000" + (pt ? "&pageToken=" + pt : ""));
-      (r.connections || []).forEach(agregar); pt = r.nextPageToken || "";
+      const r = await api(url + "&pageSize=1000" + (pt ? "&pageToken=" + pt : ""));
+      (r[campo] || []).forEach(agregar); pt = r.nextPageToken || "";
     } while (pt);
-    pt = "";
-    do {
-      const r = await api("https://people.googleapis.com/v1/otherContacts?readMask=names,emailAddresses&pageSize=1000" + (pt ? "&pageToken=" + pt : ""));
-      (r.otherContacts || []).forEach(agregar); pt = r.nextPageToken || "";
-    } while (pt);
-  } catch(e){ /* sin contactos no es grave */ }
-  contactos = Array.from(lista.values()).sort((a, b) => (a.nombre || a.correo).localeCompare(b.nombre || b.correo, "es"));
+  };
+  fallaContactos = "";
+  // Cada lista por separado: si una falla, la otra sirve igual.
+  try { await leer("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses", "connections"); }
+  catch(e){ fallaContactos = errorTexto(e); }
+  try { await leer("https://people.googleapis.com/v1/otherContacts?readMask=names,emailAddresses", "otherContacts"); } catch(e){}
+  deGoogle = lista;
+  rehacerContactos();
+}
+function aprender(d, peso){
+  if (!correoValido(d.correo)) return;
+  const k = d.correo.toLowerCase();
+  const x = aprendidos.get(k) || {nombre: "", correo: d.correo, peso: 0};
+  if (!x.nombre && d.nombre && !d.nombre.includes("@")) x.nombre = d.nombre;
+  x.peso += peso;
+  aprendidos.set(k, x);
+}
+function aprenderDeLista(grupo){
+  grupo.forEach(m => separarDirecciones(cabecera(m, "From")).forEach(d => {
+    if (!/no-?_?\.?reply|no-?responder|notificacion|notification|mailer-daemon/i.test(d.correo)) aprender(d, 0);
+  }));
+  rehacerContactos();
+}
+// Destinatarios de los últimos 100 enviados: así se sugieren también quienes no están en los contactos.
+async function aprenderDeEnviados(){
+  try {
+    const r = await api("messages?labelIds=SENT&maxResults=100");
+    const ids = (r.messages || []).map(m => m.id);
+    for (let k = 0; k < ids.length; k += 20){
+      const grupo = await Promise.all(ids.slice(k, k + 20).map(id => api("messages/" + id + "?format=metadata&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Bcc")));
+      grupo.forEach(m => ["To", "Cc", "Bcc"].forEach(h => separarDirecciones(cabecera(m, h)).forEach(d => aprender(d, 1))));
+      rehacerContactos();
+    }
+  } catch(e){ /* solo son sugerencias */ }
+}
+function rehacerContactos(){
+  const todos = new Map();
+  aprendidos.forEach((x, k) => todos.set(k, {nombre: x.nombre, correo: x.correo, peso: x.peso}));
+  deGoogle.forEach((x, k) => { const y = todos.get(k); todos.set(k, {nombre: x.nombre || (y ? y.nombre : ""), correo: x.correo, peso: y ? y.peso : 0}); });
+  contactos = Array.from(todos.values());
+  contactos.forEach(c => { c.clave = sinAcentos(c.nombre + " " + c.correo); });
+}
+// Primero lo que empieza por lo escrito; después, a quienes más se escribe.
+function buscarContactos(texto){
+  const q = sinAcentos(texto);
+  const empieza = c => c.clave.startsWith(q) || c.clave.includes(" " + q) ? 0 : 1;
+  return contactos.filter(c => c.clave.includes(q))
+    .sort((a, b) => empieza(a) - empieza(b) || b.peso - a.peso || (a.nombre || a.correo).localeCompare(b.nombre || b.correo, "es"))
+    .slice(0, 8);
 }
 
 let combo = null; // {input, ul, items, i}
+let avisoSugerencias = 0;
 function tokenActual(input){
   const v = input.value.slice(0, input.selectionStart);
   const corte = Math.max(v.lastIndexOf(","), v.lastIndexOf(";"));
@@ -1381,10 +1431,13 @@ function prepararCombo(input){
   input.addEventListener("input", () => {
     const t = tokenActual(input);
     cerrarSugerencias();
-    if (t.texto.length < 2 || !contactos.length) return;
-    const q = sinAcentos(t.texto);
-    const items = contactos.filter(c => c.clave.includes(q)).slice(0, 8);
-    if (!items.length) return;
+    clearTimeout(avisoSugerencias);
+    if (t.texto.length < 2) return;
+    const items = buscarContactos(t.texto);
+    if (!items.length){
+      if (fallaContactos && !avisoContactosDado){ avisoContactosDado = true; anunciar("No se pudieron cargar tus contactos de Google. " + fallaContactos); }
+      return;
+    }
     const ul = document.createElement("ul");
     ul.className = "sugerencias"; ul.id = input.id + "-sug"; ul.setAttribute("role", "listbox");
     ul.setAttribute("aria-label", "Sugerencias de contactos");
@@ -1399,7 +1452,12 @@ function prepararCombo(input){
     input.setAttribute("aria-controls", ul.id);
     input.setAttribute("aria-expanded", "true");
     combo = {input, ul, items, i: -1};
-    anunciar(items.length + (items.length === 1 ? " sugerencia" : " sugerencias") + ". Usa las flechas.");
+    // Se espera una pausa al escribir para no hablar encima de cada letra.
+    avisoSugerencias = setTimeout(() => {
+      if (!combo || combo.input !== input || combo.i >= 0 || correoValido(tokenActual(input).texto)) return;
+      const c = items[0];
+      anunciar((c.nombre ? c.nombre + ", " : "") + c.correo + ". Intro para agregar" + (items.length === 1 ? "." : ", o flecha abajo para elegir entre " + items.length + "."));
+    }, 400);
   });
   input.addEventListener("keydown", ev => {
     if (!combo || combo.input !== input) return;
@@ -1409,8 +1467,12 @@ function prepararCombo(input){
       combo.i = ev.key === "ArrowDown" ? (combo.i + 1) % n : (combo.i - 1 + n) % n;
       Array.from(combo.ul.children).forEach((li, k) => li.setAttribute("aria-selected", k === combo.i ? "true" : "false"));
       input.setAttribute("aria-activedescendant", input.id + "-sug-" + combo.i);
-    } else if (ev.key === "Enter" && combo.i >= 0){
-      ev.preventDefault(); elegirSugerencia(combo.i);
+      combo.ul.children[combo.i].scrollIntoView({block: "nearest"});
+    } else if (ev.key === "Enter" && !ev.ctrlKey && (combo.i >= 0 || !correoValido(tokenActual(input).texto))){
+      // Sin haber usado las flechas, Intro toma la primera, salvo que ya se haya escrito un correo completo.
+      ev.preventDefault(); elegirSugerencia(Math.max(0, combo.i));
+    } else if (ev.key === "Tab" && combo.i >= 0){
+      elegirSugerencia(combo.i); // el foco sigue al campo siguiente
     } else if (ev.key === "Escape"){
       ev.preventDefault(); ev.stopPropagation(); cerrarSugerencias();
     }
@@ -1423,7 +1485,9 @@ function elegirSugerencia(k){
   const t = tokenActual(input);
   const antes = input.value.slice(0, t.inicio);
   const despues = input.value.slice(input.selectionStart).replace(/^[^,;]*[,;]?\s*/, "");
-  const texto = (c.nombre ? c.nombre + " <" + c.correo + ">" : c.correo) + ", ";
+  // Entre comillas si el nombre lleva coma u otro signo que separa direcciones.
+  const nombre = /[,;<>"]/.test(c.nombre) ? '"' + c.nombre.replace(/"/g, "") + '"' : c.nombre;
+  const texto = (c.nombre ? nombre + " <" + c.correo + ">" : c.correo) + ", ";
   input.value = (antes ? antes.replace(/\s*$/, " ") : "") + texto + despues;
   const pos = ((antes ? antes.replace(/\s*$/, " ") : "") + texto).length;
   input.setSelectionRange(pos, pos);
