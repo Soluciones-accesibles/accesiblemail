@@ -93,6 +93,7 @@ button,input,textarea,#lista,dialog,.sugerencias{border-width:var(--grosor) !imp
 #menuContextual{position:fixed}
 .menu{position:absolute;left:0;top:100%;z-index:20;min-width:16em;margin:2px 0 0;padding:4px;list-style:none;background:var(--fondo);border:var(--grosor) solid var(--borde);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .menu.derecha{left:auto;right:0}
+.menu .submenu{position:static;min-width:0;margin:2px 0 4px 1.5em;box-shadow:none}
 .menu li{margin:0}
 .menu [role^="menuitem"]{display:block;width:100%;text-align:left;background:transparent;color:var(--texto);border:0 !important;border-radius:4px;padding:6px 10px}
 .menu [role^="menuitem"]:focus{background:var(--sel);color:var(--sel-texto);outline:none}
@@ -183,7 +184,7 @@ section.caja{max-width:900px;padding:16px}
     <section aria-labelledby="tituloLista">
       <h2 id="tituloLista">Recibidos</h2>
       <div id="lista" role="listbox" aria-labelledby="tituloLista"></div>
-      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar 50 mensajes más</button></div>
+      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar 25 mensajes más</button></div>
     </section>
     <section id="lector" aria-labelledby="tituloMensaje" hidden>
       <h2 id="tituloMensaje" tabindex="-1"></h2>
@@ -297,7 +298,8 @@ section.caja{max-width:900px;padding:16px}
   <h3>Menús</h3>
   <ul>
     <li>Alt o F10: ir a la barra de menús, y otra vez Alt o F10 para salir. También Alt+M, o M fuera de un campo de texto. Flechas izquierda y derecha: cambiar de menú. Flecha abajo o Intro: abrir. Escape: cerrar y volver a donde estabas.</li>
-    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (contraste, tamaño de letra e interlineado) y Ayuda.</li>
+    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (cantidad de correos, contraste, tamaño de letra e interlineado) y Ayuda.</li>
+    <li>Ver, Mostrar correos: elige si se cargan 25, 50, 100 o 200 correos cada vez. Flecha derecha o Intro abre el submenú; flecha izquierda o Escape lo cierra. La app recuerda tu elección.</li>
     <li>Tamaño de letra: + aumentar, - reducir, 0 tamaño normal (fuera de un campo de texto).</li>
   </ul>
   <h3>En la lista</h3>
@@ -348,7 +350,9 @@ const PERMISOS = [
   "https://www.googleapis.com/auth/contacts.other.readonly"
 ];
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
-const POR_PAGINA = 50;
+const CANTIDADES = [25, 50, 100, 200]; // opciones de Ver > Mostrar correos
+let porPagina = 25;
+try { const n = Number(localStorage.getItem("correosPorCarga")); if (CANTIDADES.includes(n)) porPagina = n; } catch(e){}
 const LIMITE_ADJUNTOS = 24 * 1024 * 1024;
 
 /* ===================== ESTADO ===================== */
@@ -630,7 +634,7 @@ async function cargarPagina(enfocar){
   cargandoPagina = true;
   anunciar("Cargando mensajes…");
   try {
-    const p = new URLSearchParams({maxResults: POR_PAGINA});
+    const p = new URLSearchParams({maxResults: porPagina});
     if (carpetaActual.q) p.set("q", carpetaActual.q);
     else if (carpetaActual.id) p.set("labelIds", carpetaActual.id);
     if (carpetaActual.id === "SPAM" || carpetaActual.id === "TRASH") p.set("includeSpamTrash", "true");
@@ -648,6 +652,7 @@ async function cargarPagina(enfocar){
       grupo.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
       if (k === 0 && enfocar) seleccionar(primeroNuevo, true);
     }
+    $("btnMas").textContent = "Cargar " + porPagina + " mensajes más";
     $("btnMas").hidden = !siguientePagina;
     const sinLeer = mensajes.filter(m => (m.labelIds || []).includes("UNREAD")).length;
     if (!mensajes.length){
@@ -1790,6 +1795,16 @@ function ponerTema(t){
 }
 aplicarApariencia();
 
+/* ===================== CANTIDAD DE CORREOS POR CARGA ===================== */
+function ponerCantidad(n){
+  porPagina = n;
+  try { localStorage.setItem("correosPorCarga", String(n)); } catch(e){}
+  $("btnMas").textContent = "Cargar " + n + " mensajes más";
+  // Solo se recarga si no se pierde nada: ni un mensaje abierto ni las marcas.
+  if (token && !$("app").hidden && !abierto && !marcados.size){ abrirCarpeta(carpetaActual, true); return; }
+  anunciar("Se mostrarán " + n + " correos" + (token ? " la próxima vez que actualices o abras una carpeta." : " al iniciar sesión."));
+}
+
 /* ===================== BARRA DE MENÚS ===================== */
 function requiereSesion(f){ return () => { if (!token){ anunciar("Primero inicia sesión con Google."); return; } f(); }; }
 function irCarpeta(id, nombre){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); abrirCarpeta({id, nombre, q: ""}, true); }); }
@@ -1855,6 +1870,8 @@ const MENUS = [
     {t: "Volver al correo", a: "Esc", f: requiereSesion(() => volverAlCorreo())}
   ]},
   {nombre: "Ver", items: [
+    {t: "Mostrar correos", sub: CANTIDADES.map(n => ({t: n + " correos", radio: "cantidad", valor: n, f: () => ponerCantidad(n)}))},
+    "-",
     ...TEMAS.map(([id, n]) => ({t: n, radio: "tema", valor: id, f: () => ponerTema(id)})),
     "-",
     {t: "Aumentar tamaño de letra", a: "+", f: () => cambiarTam(2)},
@@ -1874,6 +1891,39 @@ const MENUS = [
 ];
 
 let focoAntesDeMenu = null;
+function llenarMenu(ul, items){
+  items.forEach((it, k) => {
+    const l = document.createElement("li"); l.setAttribute("role", "none");
+    if (it === "-"){ l.setAttribute("role", "separator"); ul.appendChild(l); return; }
+    const x = document.createElement("button"); x.type = "button"; x.tabIndex = -1;
+    x.setAttribute("role", it.radio ? "menuitemradio" : it.check ? "menuitemcheckbox" : "menuitem");
+    x.appendChild(document.createTextNode(it.t));
+    if (it.a){ const s = document.createElement("span"); s.className = "atajo"; s.textContent = it.a; s.setAttribute("aria-hidden", "true"); x.appendChild(s); x.setAttribute("aria-keyshortcuts", it.a); }
+    x._item = it;
+    x.addEventListener("click", () => activarItem(x));
+    l.appendChild(x);
+    if (it.sub){
+      const s = document.createElement("span"); s.className = "atajo"; s.textContent = "▸"; s.setAttribute("aria-hidden", "true"); x.appendChild(s);
+      const sm = document.createElement("ul"); sm.className = "menu submenu"; sm.hidden = true;
+      sm.id = ul.id + "-sub-" + k; x.id = sm.id + "-boton";
+      sm.setAttribute("role", "menu"); sm.setAttribute("aria-labelledby", x.id);
+      x.setAttribute("aria-haspopup", "menu"); x.setAttribute("aria-expanded", "false"); x.setAttribute("aria-controls", sm.id);
+      x._submenu = sm; sm._padre = x;
+      llenarMenu(sm, it.sub);
+      l.appendChild(sm);
+    }
+    ul.appendChild(l);
+  });
+}
+function abrirSubmenu(x){
+  x._submenu.hidden = false; x.setAttribute("aria-expanded", "true");
+  refrescarEstados(x._submenu);
+  itemsMenu(x._submenu)[0].focus();
+}
+function cerrarSubmenu(x, enfocar){
+  x._submenu.hidden = true; x.setAttribute("aria-expanded", "false");
+  if (enfocar) x.focus();
+}
 function construirMenus(){
   const bar = $("menubar"); bar.innerHTML = "";
   MENUS.forEach((m, i) => {
@@ -1886,17 +1936,7 @@ function construirMenus(){
     ul.className = "menu" + (i >= MENUS.length - 2 ? " derecha" : ""); ul.id = "menu-" + i;
     ul.setAttribute("role", "menu"); ul.setAttribute("aria-labelledby", b.id); ul.hidden = true;
     b.setAttribute("aria-controls", ul.id);
-    m.items.forEach(it => {
-      const l = document.createElement("li"); l.setAttribute("role", "none");
-      if (it === "-"){ l.setAttribute("role", "separator"); ul.appendChild(l); return; }
-      const x = document.createElement("button"); x.type = "button"; x.tabIndex = -1;
-      x.setAttribute("role", it.radio ? "menuitemradio" : it.check ? "menuitemcheckbox" : "menuitem");
-      x.appendChild(document.createTextNode(it.t));
-      if (it.a){ const s = document.createElement("span"); s.className = "atajo"; s.textContent = it.a; s.setAttribute("aria-hidden", "true"); x.appendChild(s); x.setAttribute("aria-keyshortcuts", it.a); }
-      x._item = it;
-      x.addEventListener("click", () => activarItem(x));
-      l.appendChild(x); ul.appendChild(l);
-    });
+    llenarMenu(ul, m.items);
     b.addEventListener("click", () => { if (ul.hidden) abrirMenu(i, 0); else cerrarMenus(true); });
     b.addEventListener("keydown", ev => teclaBarra(ev, i));
     ul.addEventListener("keydown", ev => teclaMenu(ev, i));
@@ -1904,11 +1944,11 @@ function construirMenus(){
   });
 }
 function botonesBarra(){ return Array.from($("menubar").querySelectorAll(':scope > li > [role="menuitem"]')); }
-function itemsMenu(ul){ return Array.from(ul.querySelectorAll('[role^="menuitem"]')).filter(x => !x.hidden); }
+function itemsMenu(ul){ return Array.from(ul.querySelectorAll('[role^="menuitem"]')).filter(x => !x.hidden && x.closest('[role="menu"]') === ul); }
 function refrescarEstados(ul){
   itemsMenu(ul).forEach(x => {
     const it = x._item; if (!it) return;
-    if (it.radio) x.setAttribute("aria-checked", ajustes.tema === it.valor ? "true" : "false");
+    if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : ajustes.tema) === it.valor ? "true" : "false");
     if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
     if (it.check === "letra") x.setAttribute("aria-checked", ajustes.letra !== "normal" ? "true" : "false");
   });
@@ -1933,6 +1973,7 @@ function abrirMenu(i, cual){
   (cual === -1 ? its[its.length - 1] : its[0]).focus();
 }
 function cerrarMenus(enfocarBarra){
+  $("menubar").querySelectorAll(".submenu").forEach(sm => cerrarSubmenu(sm._padre, false));
   let abiertoI = -1;
   botonesBarra().forEach((x, k) => { if (x.getAttribute("aria-expanded") === "true") abiertoI = k; x.setAttribute("aria-expanded", "false"); $("menu-" + k).hidden = true; });
   if (enfocarBarra && abiertoI >= 0) botonesBarra()[abiertoI].focus();
@@ -1945,6 +1986,7 @@ function volverDelMenu(){
 }
 function activarItem(x){
   const it = x._item;
+  if (it.sub){ if (x._submenu.hidden) abrirSubmenu(x); else cerrarSubmenu(x, true); return; }
   volverDelMenu();
   try { it.f(); } catch(e){ anunciar(errorTexto(e)); }
 }
@@ -1968,16 +2010,17 @@ function teclaBarra(ev, i){
   ev.stopPropagation();
 }
 function teclaMenu(ev, i){
-  const ul = $("menu-" + i); const its = itemsMenu(ul); const n = MENUS.length;
+  const sub = ev.target.closest(".submenu"); // null si el foco está en el menú principal
+  const ul = sub || $("menu-" + i); const its = itemsMenu(ul); const n = MENUS.length;
   const j = its.indexOf(document.activeElement);
   switch (ev.key){
     case "ArrowDown": ev.preventDefault(); its[(j + 1) % its.length].focus(); break;
     case "ArrowUp": ev.preventDefault(); its[(j - 1 + its.length) % its.length].focus(); break;
     case "Home": ev.preventDefault(); its[0].focus(); break;
     case "End": ev.preventDefault(); its[its.length - 1].focus(); break;
-    case "ArrowRight": ev.preventDefault(); abrirMenu((i + 1) % n, 0); break;
-    case "ArrowLeft": ev.preventDefault(); abrirMenu((i - 1 + n) % n, 0); break;
-    case "Escape": ev.preventDefault(); cerrarMenus(true); break;
+    case "ArrowRight": ev.preventDefault(); if (j >= 0 && its[j]._submenu) abrirSubmenu(its[j]); else abrirMenu((i + 1) % n, 0); break;
+    case "ArrowLeft": ev.preventDefault(); if (sub) cerrarSubmenu(sub._padre, true); else abrirMenu((i - 1 + n) % n, 0); break;
+    case "Escape": ev.preventDefault(); if (sub) cerrarSubmenu(sub._padre, true); else cerrarMenus(true); break;
     case "Tab": cerrarMenus(false); break;
     case "Enter": case " ": ev.preventDefault(); if (j >= 0) activarItem(its[j]); break;
     default: {
