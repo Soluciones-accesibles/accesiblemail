@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Accesiblemail</title>
+<link rel="preconnect" href="https://gmail.googleapis.com" crossorigin>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
 :root{
@@ -562,11 +563,15 @@ async function arrancar(sinContactos){
   $("inicio").hidden = true; $("app").hidden = false; $("barraPrincipal").hidden = false;
   anunciar("Conectando con Gmail…");
   try {
-    const perfil = await api("profile");
-    miCorreo = perfil.emailAddress;
-    $("cuenta").textContent = "Cuenta: " + miCorreo;
-    await cargarCarpetas();
-    await abrirCarpeta(carpetaActual, true);
+    // Cuenta, carpetas y mensajes se piden a la vez para que la lista aparezca antes.
+    await Promise.all([
+      api("profile").then(perfil => {
+        miCorreo = perfil.emailAddress;
+        $("cuenta").textContent = "Cuenta: " + miCorreo;
+      }),
+      cargarCarpetas(),
+      abrirCarpeta(carpetaActual, true)
+    ]);
     if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; no habrá sugerencias al escribir direcciones.");
     else cargarContactos();
   } catch(e){ if (token) anunciar(errorTexto(e)); }
@@ -578,14 +583,13 @@ const SISTEMA = [
   ["SENT", "Enviados"], ["DRAFT", "Borradores"], ["SPAM", "Spam"], ["TRASH", "Papelera"], ["", "Todos los mensajes"]
 ];
 async function cargarCarpetas(){
-  const r = await api("labels");
+  const [r, inbox] = await Promise.all([api("labels"), api("labels/INBOX").catch(() => null)]);
   const ul = $("carpetas"); ul.innerHTML = "";
   etiquetas = {};
   SISTEMA.forEach(([id, n]) => etiquetas[id] = n);
   const propias = (r.labels || []).filter(l => l.type === "user").sort((a, b) => a.name.localeCompare(b.name, "es"));
   propias.forEach(l => etiquetas[l.id] = l.name);
-  let noLeidos = 0;
-  try { const inbox = await api("labels/INBOX"); noLeidos = inbox.messagesUnread || 0; } catch(e){}
+  const noLeidos = (inbox && inbox.messagesUnread) || 0;
   const todas = SISTEMA.concat(propias.map(l => [l.id, l.name]));
   for (const [id, nombre] of todas){
     const li = document.createElement("li");
@@ -615,7 +619,15 @@ async function abrirCarpeta(carpeta, enfocar){
   await cargarPagina(enfocar);
 }
 
+let cargaEnCurso = 0; // cambia al abrir otra carpeta, para descartar respuestas atrasadas
+let cargandoPagina = false;
+function cargarMas(){
+  if (cargandoPagina){ anunciar("Todavía se están cargando mensajes."); return; }
+  cargarPagina(true);
+}
 async function cargarPagina(enfocar){
+  const carga = ++cargaEnCurso;
+  cargandoPagina = true;
   anunciar("Cargando mensajes…");
   try {
     const p = new URLSearchParams({maxResults: POR_PAGINA});
@@ -624,17 +636,18 @@ async function cargarPagina(enfocar){
     if (carpetaActual.id === "SPAM" || carpetaActual.id === "TRASH") p.set("includeSpamTrash", "true");
     if (siguientePagina) p.set("pageToken", siguientePagina);
     const r = await api("messages?" + p);
+    if (carga !== cargaEnCurso) return;
     siguientePagina = r.nextPageToken || null;
     const ids = (r.messages || []).map(m => m.id);
     const meta = "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
-    // Se piden de 25 en 25 para no saturar el límite de Gmail.
-    const nuevos = [];
+    // Se piden de 25 en 25 para no saturar el límite de Gmail. Cada grupo se muestra apenas llega.
+    const primeroNuevo = mensajes.length;
     for (let k = 0; k < ids.length; k += 25){
       const grupo = await Promise.all(ids.slice(k, k + 25).map(id => api("messages/" + id + meta)));
-      nuevos.push(...grupo);
+      if (carga !== cargaEnCurso) return;
+      grupo.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
+      if (k === 0 && enfocar) seleccionar(primeroNuevo, true);
     }
-    const primeroNuevo = mensajes.length;
-    nuevos.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
     $("btnMas").hidden = !siguientePagina;
     const sinLeer = mensajes.filter(m => (m.labelIds || []).includes("UNREAD")).length;
     if (!mensajes.length){
@@ -646,9 +659,9 @@ async function cargarPagina(enfocar){
       if (enfocar) vacio.focus();
       return;
     }
-    anunciar($("tituloLista").textContent + ": " + mensajes.length + " mensajes" + (siguientePagina ? " cargados" : "") + (sinLeer ? ", " + sinLeer + " sin leer." : "."));
-    if (enfocar) seleccionar(primeroNuevo === 0 ? 0 : primeroNuevo, true);
-  } catch(e){ if (token) anunciar(errorTexto(e)); }
+    if (!abierto) anunciar($("tituloLista").textContent + ": " + mensajes.length + " mensajes" + (siguientePagina ? " cargados" : "") + (sinLeer ? ", " + sinLeer + " sin leer." : "."));
+  } catch(e){ if (token && carga === cargaEnCurso) anunciar(errorTexto(e)); }
+  finally { if (carga === cargaEnCurso) cargandoPagina = false; }
 }
 
 function textoOpcion(m){
@@ -1456,7 +1469,7 @@ $("lista").addEventListener("keydown", ev => {
       return;
   }
   ev.preventDefault();
-  if (i >= ops.length && siguientePagina && ev.key === "ArrowDown"){ cargarPagina(true); return; }
+  if (i >= ops.length && siguientePagina && ev.key === "ArrowDown"){ cargarMas(); return; }
   seleccionar(i, true);
 });
 
@@ -1721,7 +1734,7 @@ $("btnGuardarCliente").addEventListener("click", () => {
   prepararCliente().catch(e => anunciar(errorTexto(e)));
 });
 $("btnCerrarAyuda").addEventListener("click", () => $("dlgAyuda").close());
-$("btnMas").addEventListener("click", () => cargarPagina(true));
+$("btnMas").addEventListener("click", cargarMas);
 $("btnVolver").addEventListener("click", volverALista);
 $("btnFormato").addEventListener("click", () => { formatoHTML = !formatoHTML; pintarCuerpo(); anunciar(formatoHTML ? "Mostrando versión HTML." : "Mostrando versión de texto."); });
 document.querySelectorAll("#lector [data-accion]").forEach(b => b.addEventListener("click", () => accion(b.dataset.accion)));
@@ -2175,6 +2188,20 @@ function contextoEn(lista, ev){
     }
   }, true);
 });
+
+/* ===================== VENTANA AMPLIADA ===================== */
+// En ventana propia (acceso directo con «Abrir como ventana») ocupa toda la pantalla al abrir.
+// En una pestaña normal el navegador no lo permite y esto no hace nada. Solo una vez por ventana, para respetar cambios posteriores.
+(function(){
+  try {
+    if (sessionStorage.getItem("ampliada")) return;
+    sessionStorage.setItem("ampliada", "1");
+    if (matchMedia("(display-mode: browser)").matches) return;
+    if (outerWidth >= screen.availWidth && outerHeight >= screen.availHeight) return;
+    moveTo(screen.availLeft || 0, screen.availTop || 0);
+    resizeTo(screen.availWidth, screen.availHeight);
+  } catch(e){}
+})();
 
 /* ===================== INICIO ===================== */
 (function(){
