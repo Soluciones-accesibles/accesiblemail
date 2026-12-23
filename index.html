@@ -356,6 +356,7 @@ section.caja{max-width:900px;padding:16px}
     <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo y haz una pausa: la app dice la primera sugerencia, tomada de tus contactos y de las personas a quienes ya escribiste. Intro la agrega; con flecha abajo y arriba eliges otra; Escape cierra las sugerencias. Después puedes escribir otro nombre para agregar más destinatarios.</li>
     <li>Archivo, Firma: escribe tus datos de contacto y se agregarán solos al final de tus mensajes. El cursor queda antes de la firma, listo para escribir. En cada mensaje puedes cambiarla o borrarla.</li>
     <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
+    <li>Si la sesión de Google vence mientras escribes, no pierdes el mensaje: aparece ahí mismo el botón «Volver a entrar con Google». Después pulsa otra vez Enviar.</li>
   </ul>
   <h3>Búsqueda</h3>
   <p>Acepta la misma sintaxis de Gmail, por ejemplo: de:maria, para:juan, asunto:informe, has:attachment, is:unread, after:2026/12/01.</p>
@@ -465,6 +466,7 @@ function recibirToken(resp){
   const sinContactos = !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[1]);
   token = {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000};
   try { sessionStorage.setItem("token2", JSON.stringify(token)); } catch(e){}
+  if (btnReentrar.isConnected){ seguirEnDialogo(); return; }
   arrancar(sinContactos);
 }
 
@@ -479,13 +481,47 @@ function entrar(){
   clienteToken.requestAccessToken({prompt: ""});
 }
 
+/* Si la sesión vence con un cuadro abierto (redactar, contacto, firma), se vuelve a entrar desde ahí mismo,
+   porque el resto de la página queda inaccesible detrás y lo escrito no se debe perder. */
+const btnReentrar = document.createElement("button");
+btnReentrar.type = "button"; btnReentrar.id = "btnReentrar"; btnReentrar.textContent = "Volver a entrar con Google";
+btnReentrar.addEventListener("click", () => {
+  const pedir = () => clienteToken && clienteToken.requestAccessToken({prompt: "", login_hint: miCorreo});
+  if (clienteToken) pedir(); else prepararCliente().then(pedir).catch(e => anunciar(errorTexto(e)));
+});
+async function seguirEnDialogo(){
+  const d = btnReentrar.closest("dialog");
+  try {
+    const perfil = await api("profile");
+    if (miCorreo && perfil.emailAddress.toLowerCase() !== miCorreo.toLowerCase()){
+      token = null; try { sessionStorage.removeItem("token2"); } catch(e){}
+      anunciar("Entraste con otra cuenta, " + perfil.emailAddress + ". Vuelve a entrar con " + miCorreo + ".");
+      btnReentrar.focus(); return;
+    }
+  } catch(e){ anunciar(errorTexto(e)); return; }
+  btnReentrar.remove();
+  const err = d.querySelector(".error"); if (err) err.textContent = "";
+  const b = d.querySelector(".barra button"); if (b) b.focus();
+  anunciar("Sesión iniciada. Lo que escribiste sigue aquí.");
+}
+["dlgRedactar", "dlgContacto", "dlgFirma"].forEach(id => $(id).addEventListener("close", () => {
+  if (btnReentrar.isConnected){ btnReentrar.remove(); if (!token) sesionVencida(); }
+}));
+
+// Devuelve el texto que explica qué hacer.
 function sesionVencida(){
   token = null;
   try { sessionStorage.removeItem("token2"); } catch(e){}
+  const barra = document.querySelector("dialog[open] .barra");
+  if (barra){
+    barra.prepend(btnReentrar); btnReentrar.focus();
+    return "La sesión de Google venció, pero lo que escribiste sigue aquí. Pulsa Volver a entrar con Google y después inténtalo de nuevo.";
+  }
   $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
   $("msgInicio").textContent = "La sesión de Google venció (dura una hora). Pulsa Entrar con Google para continuar.";
   $("btnEntrar").focus();
   anunciar("La sesión venció. Pulsa Entrar con Google para continuar.");
+  return "La sesión venció.";
 }
 
 function salir(){
@@ -501,12 +537,12 @@ function salir(){
 
 /* ===================== API ===================== */
 async function api(ruta, opciones = {}){
-  if (!token || Date.now() > token.vence){ sesionVencida(); throw new Error("La sesión venció."); }
+  if (!token || Date.now() > token.vence)throw new Error(sesionVencida());
   const url = ruta.startsWith("http") ? ruta : GMAIL + ruta;
   const cab = Object.assign({Authorization: "Bearer " + token.valor}, opciones.headers || {});
   if (opciones.json){ cab["Content-Type"] = "application/json"; opciones.body = JSON.stringify(opciones.json); }
   const r = await fetch(url, {method: opciones.method || "GET", headers: cab, body: opciones.body});
-  if (r.status === 401){ sesionVencida(); throw new Error("La sesión venció."); }
+  if (r.status === 401)throw new Error(sesionVencida());
   if (!r.ok){
     let detalle = r.status + "";
     try { const j = await r.json(); detalle = (j.error && j.error.message) || detalle; } catch(e){}
@@ -1221,7 +1257,7 @@ async function traerFirmaGmail(){
     if ($("txtFirma").value.trim() && !confirm("¿Reemplazar el texto actual por tu firma de Gmail?")) return;
     $("txtFirma").value = t; $("txtFirma").focus(); $("txtFirma").setSelectionRange(0, 0);
     anunciar("Firma de Gmail copiada. Revísala y pulsa Control+Intro para guardar.");
-  } catch(e){ if (token) anunciar("No se pudo traer la firma. " + errorTexto(e)); else $("dlgFirma").close(); }
+  } catch(e){ anunciar("No se pudo traer la firma. " + errorTexto(e)); }
 }
 $("btnGuardarFirma").addEventListener("click", guardarFirma);
 $("btnFirmaGmail").addEventListener("click", traerFirmaGmail);
@@ -1396,7 +1432,7 @@ async function enviar(){
     anunciar("Mensaje enviado.");
   } catch(e){
     err.textContent = "No se envió: " + errorTexto(e);
-    anunciar("No se envió el mensaje.");
+    if (token) anunciar("No se envió el mensaje.");
   } finally { enviando = false; $("btnEnviar").disabled = false; }
 }
 
