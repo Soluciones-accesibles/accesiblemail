@@ -59,6 +59,8 @@ button{background:var(--acento);color:var(--acento-texto);border:2px solid var(-
 button.sec{background:transparent;color:var(--texto);border-color:var(--borde)}
 input,textarea{background:var(--fondo);border:2px solid var(--borde);border-radius:6px;padding:6px 8px;width:100%}
 textarea{min-height:14em}
+#txtFirma{min-height:8em}
+input[type="checkbox"]{width:auto}
 #estado{padding:6px 16px;min-height:2em;color:var(--suave);border-bottom:1px solid var(--borde)}
 #app{display:grid;grid-template-columns:220px 1fr;gap:0}
 @media (max-width:800px){#app{grid-template-columns:1fr}}
@@ -252,6 +254,26 @@ section.caja{max-width:900px;padding:16px}
   <p class="estadoDialogo" role="status" aria-live="polite"></p>
 </dialog>
 
+<!-- ============ FIRMA ============ -->
+<dialog id="dlgFirma" aria-labelledby="tituloFirma">
+  <form id="formFirma" method="dialog" novalidate>
+    <h2 id="tituloFirma">Firma</h2>
+    <div class="campo">
+      <label for="txtFirma">Texto de la firma</label>
+      <textarea id="txtFirma" aria-describedby="ayudaFirma" spellcheck="false"></textarea>
+      <p id="ayudaFirma">Escribe un dato por línea: nombre, cargo, institución, teléfono, correo.</p>
+    </div>
+    <div class="campo"><label><input id="chkFirmaNuevos" type="checkbox"> Agregar la firma a los mensajes nuevos</label></div>
+    <div class="campo"><label><input id="chkFirmaResp" type="checkbox"> Agregar la firma al responder y reenviar</label></div>
+    <div class="barra">
+      <button id="btnGuardarFirma" type="button">Guardar (Control+Intro)</button>
+      <button id="btnFirmaGmail" type="button" class="sec">Traer mi firma de Gmail</button>
+      <button id="btnCancelarFirma" type="button" class="sec">Cancelar (Esc)</button>
+    </div>
+  </form>
+  <p class="estadoDialogo" role="status" aria-live="polite"></p>
+</dialog>
+
 <!-- ============ REDACTAR ============ -->
 <dialog id="dlgRedactar" aria-labelledby="tituloRedactar">
   <form id="formRedactar" method="dialog" novalidate>
@@ -332,6 +354,7 @@ section.caja{max-width:900px;padding:16px}
   <h3>Al redactar</h3>
   <ul>
     <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo y haz una pausa: la app dice la primera sugerencia, tomada de tus contactos y de las personas a quienes ya escribiste. Intro la agrega; con flecha abajo y arriba eliges otra; Escape cierra las sugerencias. Después puedes escribir otro nombre para agregar más destinatarios.</li>
+    <li>Archivo, Firma: escribe tus datos de contacto y se agregarán solos al final de tus mensajes. El cursor queda antes de la firma, listo para escribir. En cada mensaje puedes cambiarla o borrarla.</li>
     <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
   </ul>
   <h3>Búsqueda</h3>
@@ -1158,10 +1181,61 @@ async function accion(nombre){
 
 /* ===================== REDACTAR, RESPONDER, REENVIAR ===================== */
 let focoAntesDeRedactar = null;
+/* ===================== FIRMA ===================== */
+// Se guarda en este navegador, una por cuenta de correo.
+function leerFirma(){
+  const f = {texto: "", nuevos: true, respuestas: true};
+  try { Object.assign(f, JSON.parse(localStorage.getItem("firma:" + miCorreo.toLowerCase()) || "{}")); } catch(e){}
+  return f;
+}
+function firmaDelDialogo(){ return {texto: $("txtFirma").value.trim(), nuevos: $("chkFirmaNuevos").checked, respuestas: $("chkFirmaResp").checked}; }
+let firmaAlAbrir = "";
+function abrirFirma(){
+  const f = leerFirma();
+  $("txtFirma").value = f.texto; $("chkFirmaNuevos").checked = f.nuevos; $("chkFirmaResp").checked = f.respuestas;
+  firmaAlAbrir = JSON.stringify(firmaDelDialogo());
+  $("dlgFirma").showModal(); $("txtFirma").focus(); $("txtFirma").setSelectionRange(0, 0);
+}
+function guardarFirma(){
+  const f = firmaDelDialogo();
+  try { localStorage.setItem("firma:" + miCorreo.toLowerCase(), JSON.stringify(f)); }
+  catch(e){ anunciar("No se pudo guardar la firma: el navegador no permite guardar datos."); return; }
+  $("dlgFirma").close();
+  anunciar(!f.texto ? "Firma borrada." : f.nuevos || f.respuestas ? "Firma guardada." : "Firma guardada, pero no se agregará: las dos casillas están desmarcadas.");
+}
+function cerrarFirma(){
+  if (JSON.stringify(firmaDelDialogo()) !== firmaAlAbrir && !confirm("¿Descartar los cambios de la firma?")) return;
+  $("dlgFirma").close();
+}
+function firmaATexto(html){
+  const d = new DOMParser().parseFromString(html.replace(/[\r\n]+/g, " ").replace(/<br[^>]*>|<\/(div|p|tr|li|h\d)>/gi, "\n"), "text/html");
+  return d.body.textContent.replace(/\u00a0/g, " ").split("\n").map(l => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+async function traerFirmaGmail(){
+  anunciar("Buscando tu firma de Gmail…");
+  try {
+    const l = (await api("settings/sendAs")).sendAs || [];
+    const x = l.find(a => a.isDefault && a.signature) || l.find(a => a.signature);
+    const t = x ? firmaATexto(x.signature) : "";
+    if (!t){ anunciar("No tienes una firma de texto en Gmail."); return; }
+    if ($("txtFirma").value.trim() && !confirm("¿Reemplazar el texto actual por tu firma de Gmail?")) return;
+    $("txtFirma").value = t; $("txtFirma").focus(); $("txtFirma").setSelectionRange(0, 0);
+    anunciar("Firma de Gmail copiada. Revísala y pulsa Control+Intro para guardar.");
+  } catch(e){ if (token) anunciar("No se pudo traer la firma. " + errorTexto(e)); else $("dlgFirma").close(); }
+}
+$("btnGuardarFirma").addEventListener("click", guardarFirma);
+$("btnFirmaGmail").addEventListener("click", traerFirmaGmail);
+$("btnCancelarFirma").addEventListener("click", cerrarFirma);
+$("dlgFirma").addEventListener("cancel", ev => { ev.preventDefault(); cerrarFirma(); });
+$("dlgFirma").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey){ ev.preventDefault(); guardarFirma(); } });
+
 function abrirRedaccion(datos){
   $("estado").textContent = "";
   focoAntesDeRedactar = document.activeElement;
   redaccion = datos || {tipo: "nuevo"};
+  const firma = leerFirma();
+  // La firma va antes del mensaje citado. Forma parte del cuerpo inicial, así que por sí sola no cuenta como texto escrito.
+  if (firma.texto && (redaccion.tipo === "nuevo" ? firma.nuevos : firma.respuestas)) redaccion.cuerpo = "\n\n-- \n" + firma.texto + (redaccion.cuerpo || "");
   adjuntosNuevos = [];
   $("tituloRedactar").textContent = {nuevo: "Mensaje nuevo", responder: "Responder", todos: "Responder a todos", reenviar: "Reenviar"}[redaccion.tipo];
   $("inpPara").value = redaccion.para || "";
@@ -1169,6 +1243,7 @@ function abrirRedaccion(datos){
   $("inpCco").value = "";
   $("inpAsunto").value = redaccion.asunto || "";
   $("txtCuerpo").value = redaccion.cuerpo || "";
+  $("txtCuerpo").setSelectionRange(0, 0); // al entrar con Tab se escribe antes de la firma
   $("inpArchivos").value = "";
   $("errRedactar").textContent = ""; avisoContactosDado = false;
   pintarAdjuntosRedaccion();
@@ -1889,6 +1964,7 @@ const MENUS = [
     {t: "Mensaje nuevo", a: "N", f: requiereSesion(() => abrirRedaccion())},
     {t: "Actualizar", a: "A", f: requiereSesion(() => actualizar())},
     "-",
+    {t: "Firma", f: requiereSesion(() => abrirFirma())},
     {t: "Ajustes", f: abrirAjustes},
     {t: "Cerrar sesión", f: requiereSesion(() => salir())}
   ]},
