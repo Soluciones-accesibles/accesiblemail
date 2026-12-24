@@ -76,6 +76,7 @@ main{padding:12px 16px;min-width:0}
 .opcion{padding:8px 10px;border-bottom:1px solid var(--borde);cursor:pointer}
 .opcion[aria-selected="true"]{background:var(--sel);color:var(--sel-texto)}
 .opcion.noleido{font-weight:700}
+.opcion .previa{font-weight:400;font-size:.92em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .opcion .fecha{color:var(--suave);font-weight:400}
 #lector{margin-top:16px;border-top:2px solid var(--borde);padding-top:8px}
 #cabeceras p{margin:2px 0}
@@ -320,13 +321,14 @@ section.caja{max-width:900px;padding:16px}
   <h3>Menús</h3>
   <ul>
     <li>Alt o F10: ir a la barra de menús, y otra vez Alt o F10 para salir. También Alt+M, o M fuera de un campo de texto. Flechas izquierda y derecha: cambiar de menú. Flecha abajo o Intro: abrir. Escape: cerrar y volver a donde estabas.</li>
-    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (cantidad de correos, contraste, tamaño de letra e interlineado) y Ayuda.</li>
+    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (cantidad de correos, vista previa, contraste, tamaño de letra e interlineado) y Ayuda.</li>
     <li>Ver, Mostrar correos: elige si se cargan 25, 50, 100 o 200 correos cada vez. Flecha derecha o Intro abre el submenú; flecha izquierda o Escape lo cierra. La app recuerda tu elección.</li>
     <li>Tamaño de letra: + aumentar, - reducir, 0 tamaño normal (fuera de un campo de texto).</li>
   </ul>
   <h3>En la lista</h3>
   <ul>
     <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
+    <li>De cada mensaje se lee el remitente, el asunto, la fecha y las primeras líneas del contenido. Para no escuchar esas líneas, desactiva «Vista previa del contenido» en el menú Ver.</li>
     <li>Intro u O: abrir el mensaje.</li>
     <li>N: redactar mensaje nuevo.</li>
     <li>R: responder. T: responder a todos. F: reenviar.</li>
@@ -752,8 +754,25 @@ function crearOpcion(m){
   d.addEventListener("click", () => { seleccionar(mensajes.indexOf(m), true); abrirMensaje(m.id); });
   return d;
 }
+/* Primeras líneas del mensaje. Gmail las manda en el mismo pedido de la lista (snippet), así que no cuesta tiempo. */
+let vistaPrevia = true;
+try { vistaPrevia = localStorage.getItem("vistaPrevia") !== "no"; } catch(e){}
+function textoPrevio(m){
+  if (!m.snippet) return "";
+  const t = new DOMParser().parseFromString(m.snippet.replace(/</g, "&lt;"), "text/html").body.textContent;
+  // Los boletines rellenan con caracteres invisibles que NVDA o la línea braille podrían mostrar.
+  return t.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").replace(/\s+/g, " ").trim();
+}
+function alternarVistaPrevia(){
+  vistaPrevia = !vistaPrevia;
+  try { localStorage.setItem("vistaPrevia", vistaPrevia ? "si" : "no"); } catch(e){}
+  mensajes.forEach(m => { const op = $("m-" + m.id); if (op) actualizarOpcion(op, m); });
+  anunciar(vistaPrevia ? "Vista previa activada." : "Vista previa desactivada.");
+}
 function actualizarOpcion(d, m){
-  d.textContent = textoOpcion(m);
+  const previa = vistaPrevia ? textoPrevio(m) : "";
+  d.textContent = textoOpcion(m) + (previa ? "." : "");
+  if (previa){ const v = document.createElement("div"); v.className = "previa"; v.textContent = previa; d.appendChild(v); }
   d.classList.toggle("noleido", (m.labelIds || []).includes("UNREAD"));
 }
 function opciones(){ return Array.from($("lista").querySelectorAll('[role="option"]')); }
@@ -2047,6 +2066,7 @@ const MENUS = [
   ]},
   {nombre: "Ver", items: [
     {t: "Mostrar correos", sub: CANTIDADES.map(n => ({t: n + " correos", radio: "cantidad", valor: n, f: () => ponerCantidad(n)}))},
+    {t: "Vista previa del contenido", check: "previa", f: alternarVistaPrevia},
     "-",
     ...TEMAS.map(([id, n]) => ({t: n, radio: "tema", valor: id, f: () => ponerTema(id)})),
     "-",
@@ -2126,6 +2146,7 @@ function refrescarEstados(ul){
     const it = x._item; if (!it) return;
     if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : ajustes.tema) === it.valor ? "true" : "false");
     if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
+    if (it.check === "previa") x.setAttribute("aria-checked", vistaPrevia ? "true" : "false");
     if (it.check === "letra") x.setAttribute("aria-checked", ajustes.letra !== "normal" ? "true" : "false");
   });
 }
