@@ -77,6 +77,7 @@ main{padding:12px 16px;min-width:0}
 .opcion[aria-selected="true"]{background:var(--sel);color:var(--sel-texto)}
 .opcion.noleido{font-weight:700}
 .opcion .previa{font-weight:400;font-size:.92em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.opcion.hija{padding-left:2.2em}
 .opcion .fecha{color:var(--suave);font-weight:400}
 #lector{margin-top:16px;border-top:2px solid var(--borde);padding-top:8px}
 #cabeceras p{margin:2px 0}
@@ -208,6 +209,8 @@ section.caja{max-width:900px;padding:16px}
             <li role="none"><button type="button" role="menuitem" tabindex="-1" id="btnFormato" hidden>Ver versión HTML</button></li>
           </ul>
         </span>
+        <button type="button" id="btnMsgAnterior" class="sec" hidden>Mensaje anterior de la conversación</button>
+        <button type="button" id="btnMsgSiguiente" class="sec" hidden>Mensaje siguiente de la conversación</button>
         <button type="button" id="btnVolver" class="sec">Volver a la lista (Esc)</button>
       </div>
       <div id="zonaAdjuntos" hidden>
@@ -330,6 +333,9 @@ section.caja{max-width:900px;padding:16px}
     <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
     <li>De cada mensaje se lee el remitente, el asunto, la fecha y las primeras líneas del contenido. Para no escuchar esas líneas, desactiva «Vista previa del contenido» en el menú Ver.</li>
     <li>Intro u O: abrir el mensaje.</li>
+    <li>Los correos de una misma cadena se agrupan en una sola línea, que dice cuántos mensajes tiene. Intro la abre en el primer mensaje sin leer o, si ya leíste todo, en el más reciente. Flecha derecha la expande para ver sus mensajes uno por uno; flecha izquierda la contrae.</li>
+    <li>Sobre la línea de una conversación, archivar, borrar, marcar como leído y quitar destacado valen para todos sus mensajes; antes de borrarla, la app pide confirmación. Responder y reenviar usan el mensaje más reciente.</li>
+    <li>Para ver los correos sueltos, desactiva «Agrupar por conversaciones» en el menú Mensaje. La app recuerda tu elección.</li>
     <li>N: redactar mensaje nuevo.</li>
     <li>R: responder. T: responder a todos. F: reenviar.</li>
     <li>E: archivar. Supr: enviar a la papelera.</li>
@@ -345,6 +351,7 @@ section.caja{max-width:900px;padding:16px}
   <h3>En el mensaje abierto</h3>
   <ul>
     <li>Escape: volver a la lista.</li>
+    <li>Si es parte de una conversación, el título dice qué número de mensaje es. Los botones «Mensaje anterior» y «Mensaje siguiente de la conversación» pasan de uno a otro. Las acciones valen solo para el mensaje abierto.</li>
     <li>Si el mensaje trae varios adjuntos, el botón «Descargar todo en un ZIP» está al final de la lista de adjuntos y los baja juntos en un solo archivo. También está en el menú Mensaje, como «Descargar todos los adjuntos».</li>
   </ul>
   <h3>Contactos</h3>
@@ -389,8 +396,12 @@ let contactos = [];          // {nombre, correo, clave, peso}: lo que se sugiere
 let etiquetas = {};          // id -> nombre visible
 let carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
 let siguientePagina = null;
-let mensajes = [];           // resumen de la lista
-let marcados = new Set();    // ids marcados con Espacio
+let hilos = [];              // {id, msgs, expandido}: lo cargado; sin agrupar, cada hilo tiene un solo mensaje
+let mensajes = [];           // filas de la lista, en el mismo orden que se ven: mensajes sueltos o conversaciones (con .hilo)
+let marcados = new Set();    // ids de filas marcadas con Espacio
+let agrupar = true;          // Mensaje > Agrupar por conversaciones
+try { agrupar = localStorage.getItem("agrupar") !== "no"; } catch(e){}
+let listaAgrupada = agrupar; // cómo se cargó la lista actual
 let abierto = null;          // mensaje completo abierto
 let redaccion = null;        // datos de respuesta/reenvío
 let adjuntosNuevos = [];     // File[]
@@ -548,9 +559,22 @@ async function api(ruta, opciones = {}){
   if (!r.ok){
     let detalle = r.status + "";
     try { const j = await r.json(); detalle = (j.error && j.error.message) || detalle; } catch(e){}
-    throw new Error(traducirErrorGoogle(r.status, detalle));
+    const error = new Error(traducirErrorGoogle(r.status, detalle));
+    error.limite = r.status === 429 || (r.status === 403 && /rate|quota/i.test(detalle)); // demasiados pedidos seguidos
+    throw error;
   }
   return r.status === 204 ? null : r.json();
+}
+
+// Lecturas de la lista: si Gmail pide ir más despacio, espera un poco y vuelve a intentar.
+async function apiPaciente(ruta){
+  for (let intento = 0; ; intento++){
+    try { return await api(ruta); }
+    catch(e){
+      if (!e.limite || intento >= 4) throw e;
+      await new Promise(ok => setTimeout(ok, 1000 * 2 ** intento));
+    }
+  }
 }
 
 /* ===================== UTILIDADES DE TEXTO Y BYTES ===================== */
@@ -675,15 +699,121 @@ function marcarCarpeta(){
   });
 }
 
+/* ===================== CONVERSACIONES ===================== */
+// Fila que representa a todo un hilo. Sus etiquetas son las de todos sus mensajes juntos.
+class Conversacion {
+  constructor(hilo){ this.hilo = hilo; this.id = "c-" + hilo.id; this.threadId = hilo.id; }
+  get ultimo(){ return this.hilo.msgs[this.hilo.msgs.length - 1]; }
+  get labelIds(){ return Array.from(new Set(this.hilo.msgs.flatMap(m => m.labelIds || []))); }
+  get snippet(){ return this.ultimo.snippet; }
+}
+function hiloDe(idMsg){ return hilos.find(h => h.msgs.some(m => m.id === idMsg)); }
+function mensajeCargado(idMsg){ const h = hiloDe(idMsg); return h && h.msgs.find(m => m.id === idMsg); }
+function idsDeFila(f){ return f.hilo ? f.hilo.msgs.map(m => m.id) : [f.id]; }
+function filasDeHilo(h){
+  if (h.msgs.length === 1) return [h.msgs[0]];
+  if (!h.fila) h.fila = new Conversacion(h);
+  return h.expandido ? [h.fila, ...h.msgs] : [h.fila];
+}
+// Fila donde se ve un mensaje: la suya, o la de su conversación si está contraída.
+function indiceDeMensaje(idMsg){
+  const i = mensajes.findIndex(m => m.id === idMsg);
+  return i >= 0 ? i : mensajes.findIndex(f => f.hilo && f.hilo.msgs.some(m => m.id === idMsg));
+}
+// Qué mensajes del hilo se muestran según la carpeta.
+function mensajesVisibles(msgs){
+  const con = l => msgs.filter(m => (m.labelIds || []).includes(l));
+  if (["SPAM", "TRASH", "DRAFT"].includes(carpetaActual.id) && !carpetaActual.q) return con(carpetaActual.id);
+  const normales = msgs.filter(m => !(m.labelIds || []).some(l => l === "SPAM" || l === "TRASH" || l === "DRAFT"));
+  return normales.length ? normales : msgs;
+}
+function repintarLista(){
+  mensajes = hilos.flatMap(filasDeHilo);
+  const visibles = new Set(mensajes.map(m => m.id));
+  marcados.forEach(id => { if (!visibles.has(id)) marcados.delete(id); });
+  $("lista").innerHTML = "";
+  mensajes.forEach(m => $("lista").appendChild(crearOpcion(m)));
+}
+function refrescarFilas(ids){
+  const tocados = new Set(ids);
+  mensajes.forEach(f => { if (idsDeFila(f).some(id => tocados.has(id))){ const op = $("m-" + f.id); if (op) actualizarOpcion(op, f); } });
+}
+// Quita los mensajes borrados y las filas que ya no son de esta carpeta. Devuelve si cambió la lista.
+function depurarLista(borrados){
+  const fuera = new Set(borrados); const antes = hilos.reduce((s, h) => s + h.msgs.length, 0);
+  const c = carpetaActual.q ? "" : carpetaActual.id;
+  const tiene = m => (m.labelIds || []).includes(c);
+  hilos.forEach(h => { h.msgs = h.msgs.filter(m => !fuera.has(m.id) && (c !== "SPAM" || tiene(m))); });
+  hilos = hilos.filter(h => h.msgs.length && (c !== "INBOX" || h.msgs.some(tiene)));
+  if (hilos.reduce((s, h) => s + h.msgs.length, 0) === antes) return false;
+  repintarLista();
+  return true;
+}
+function expandir(f){
+  f.hilo.expandido = true;
+  const i = mensajes.indexOf(f);
+  mensajes.splice(i + 1, 0, ...f.hilo.msgs);
+  $("m-" + f.id).after(...f.hilo.msgs.map(crearOpcion));
+  actualizarOpcion($("m-" + f.id), f);
+  anunciar("Conversación expandida, " + f.hilo.msgs.length + " mensajes.");
+}
+function contraer(f){
+  f.hilo.expandido = false;
+  let habiaMarcas = false;
+  f.hilo.msgs.forEach(m => { if (marcados.delete(m.id)) habiaMarcas = true; const op = $("m-" + m.id); if (op) op.remove(); });
+  mensajes.splice(mensajes.indexOf(f) + 1, f.hilo.msgs.length);
+  actualizarOpcion($("m-" + f.id), f);
+  seleccionar(mensajes.indexOf(f), true);
+  anunciar("Conversación contraída." + (habiaMarcas ? " Se quitaron las marcas de sus mensajes." : ""));
+}
+function filaConversacion(f){ // la conversación de una fila, o undefined si es un mensaje suelto
+  return f && (f.hilo ? f : mensajes.find(x => x.hilo && x.hilo.msgs.includes(f)));
+}
+function alternarConversacion(){
+  const f = filaConversacion(mensajeSeleccionado());
+  if (!f){ anunciar("Este mensaje no forma parte de una conversación agrupada."); return; }
+  if (f.hilo.expandido) contraer(f); else expandir(f);
+}
+function flechaConversacion(derecha){
+  const m = mensajeSeleccionado(); const f = filaConversacion(m);
+  if (!f) return;
+  if (derecha){
+    if (m !== f) return;
+    if (f.hilo.expandido) seleccionar(mensajes.indexOf(f) + 1, true); else expandir(f);
+  } else if (m !== f) seleccionar(mensajes.indexOf(f), true);
+  else if (f.hilo.expandido) contraer(f);
+}
+// Dentro del mensaje abierto: -1 el anterior (más antiguo), 1 el siguiente (más reciente).
+function vecinoAbierto(paso){
+  const h = abierto && hiloDe(abierto.id); if (!h) return null;
+  return h.msgs[h.msgs.findIndex(m => m.id === abierto.id) + paso] || null;
+}
+function irAVecino(paso){
+  if (!abierto){ anunciar("Abre primero un mensaje."); return; }
+  const m = vecinoAbierto(paso);
+  if (m) abrirMensaje(m.id);
+  else anunciar(paso < 0 ? "No hay un mensaje anterior en esta conversación." : "No hay un mensaje siguiente en esta conversación.");
+}
+function alternarAgrupar(){
+  agrupar = !agrupar;
+  try { localStorage.setItem("agrupar", agrupar ? "si" : "no"); } catch(e){}
+  const aviso = agrupar ? "Mensajes agrupados por conversaciones." : "Mensajes sin agrupar.";
+  // Como al cambiar la cantidad: solo se recarga si no se pierde un mensaje abierto ni las marcas.
+  if (token && !$("app").hidden && !abierto && !marcados.size){ abrirCarpeta(carpetaActual, true, aviso + " "); return; }
+  anunciar(aviso + (token ? " Se aplicará cuando actualices o abras una carpeta." : ""));
+}
+function unidades(n){ return listaAgrupada ? (n === 1 ? "1 conversación" : n + " conversaciones") : cantidad(n); }
+function ponerTextoMas(){ $("btnMas").textContent = "Cargar " + porPagina + (listaAgrupada ? " conversaciones más" : " mensajes más"); }
+
 /* ===================== LISTA DE MENSAJES ===================== */
-async function abrirCarpeta(carpeta, enfocar){
+async function abrirCarpeta(carpeta, enfocar, aviso){
   carpetaActual = carpeta;
-  siguientePagina = null; mensajes = []; marcados.clear();
+  siguientePagina = null; hilos = []; mensajes = []; marcados.clear(); listaAgrupada = agrupar;
   $("lista").innerHTML = "";
   $("lector").hidden = true; abierto = null;
   $("tituloLista").textContent = carpeta.q ? "Resultados de: " + carpeta.q : carpeta.nombre;
   marcarCarpeta();
-  await cargarPagina(enfocar);
+  await cargarPagina(enfocar, aviso);
 }
 
 let cargaEnCurso = 0; // cambia al abrir otra carpeta, para descartar respuestas atrasadas
@@ -692,7 +822,7 @@ function cargarMas(){
   if (cargandoPagina){ anunciar("Todavía se están cargando mensajes."); return; }
   cargarPagina(true);
 }
-async function cargarPagina(enfocar){
+async function cargarPagina(enfocar, aviso = ""){
   const carga = ++cargaEnCurso;
   cargandoPagina = true;
   anunciar("Cargando mensajes…");
@@ -702,38 +832,71 @@ async function cargarPagina(enfocar){
     else if (carpetaActual.id) p.set("labelIds", carpetaActual.id);
     if (carpetaActual.id === "SPAM" || carpetaActual.id === "TRASH") p.set("includeSpamTrash", "true");
     if (siguientePagina) p.set("pageToken", siguientePagina);
-    const r = await api("messages?" + p);
+    const r = await apiPaciente((listaAgrupada ? "threads?" : "messages?") + p);
     if (carga !== cargaEnCurso) return;
     siguientePagina = r.nextPageToken || null;
-    const ids = (r.messages || []).map(m => m.id);
+    const ids = ((listaAgrupada ? r.threads : r.messages) || []).map(m => m.id);
     const meta = "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
     // Se piden de 25 en 25 para no saturar el límite de Gmail. Cada grupo se muestra apenas llega.
     const primeroNuevo = mensajes.length;
     for (let k = 0; k < ids.length; k += 25){
-      const grupo = await Promise.all(ids.slice(k, k + 25).map(id => api("messages/" + id + meta)));
+      const grupo = await Promise.all(ids.slice(k, k + 25).map(id => apiPaciente((listaAgrupada ? "threads/" : "messages/") + id + meta)));
       if (carga !== cargaEnCurso) return;
-      grupo.forEach(m => { mensajes.push(m); $("lista").appendChild(crearOpcion(m)); });
-      aprenderDeLista(grupo);
+      grupo.forEach(x => {
+        const msgs = listaAgrupada ? mensajesVisibles(x.messages || []) : [x];
+        if (!msgs.length || hilos.some(h => h.id === x.id)) return; // al entrar correo nuevo, Gmail puede repetir alguno entre páginas
+        const h = {id: x.id, msgs, expandido: false};
+        hilos.push(h);
+        filasDeHilo(h).forEach(f => { mensajes.push(f); $("lista").appendChild(crearOpcion(f)); });
+      });
+      aprenderDeLista(listaAgrupada ? grupo.flatMap(x => x.messages || []) : grupo);
       if (k === 0 && enfocar) seleccionar(primeroNuevo, true);
     }
-    $("btnMas").textContent = "Cargar " + porPagina + " mensajes más";
+    ponerTextoMas();
     $("btnMas").hidden = !siguientePagina;
-    const sinLeer = mensajes.filter(m => (m.labelIds || []).includes("UNREAD")).length;
+    const sinLeer = hilos.map(h => filasDeHilo(h)[0]).filter(m => (m.labelIds || []).includes("UNREAD")).length;
     if (!mensajes.length){
       const vacio = document.createElement("div");
       vacio.className = "opcion"; vacio.setAttribute("role", "option"); vacio.tabIndex = 0;
       vacio.id = "vacio"; vacio.textContent = "No hay mensajes.";
       $("lista").appendChild(vacio);
-      anunciar($("tituloLista").textContent + ": no hay mensajes.");
+      anunciar(aviso + $("tituloLista").textContent + ": no hay mensajes.");
       if (enfocar) vacio.focus();
       return;
     }
-    if (!abierto) anunciar($("tituloLista").textContent + ": " + mensajes.length + " mensajes" + (siguientePagina ? " cargados" : "") + (sinLeer ? ", " + sinLeer + " sin leer." : "."));
+    if (!abierto) anunciar(aviso + $("tituloLista").textContent + ": " + unidades(hilos.length) + (siguientePagina ? (listaAgrupada ? " cargadas" : " cargados") : "") + (sinLeer ? ", " + sinLeer + " sin leer." : "."));
   } catch(e){ if (token && carga === cargaEnCurso) anunciar(errorTexto(e)); }
   finally { if (carga === cargaEnCurso) cargandoPagina = false; }
 }
 
+function participantes(msgs){
+  const yo = miCorreo.toLowerCase(); const nombres = [];
+  msgs.forEach(m => {
+    const de = cabecera(m, "From"); const d = separarDirecciones(de)[0];
+    const n = d && d.correo.toLowerCase() === yo ? "yo" : nombreVisible(de);
+    if (!nombres.includes(n)) nombres.push(n);
+  });
+  if (nombres.length > 3) return nombres.slice(0, 2).join(", ") + " y " + (nombres.length - 2) + " más";
+  return nombres.length > 1 ? nombres.slice(0, -1).join(", ") + " y " + nombres[nombres.length - 1] : nombres[0];
+}
+function textoConversacion(f){
+  const msgs = f.hilo.msgs; const l = f.labelIds;
+  const sinLeer = msgs.filter(m => (m.labelIds || []).includes("UNREAD")).length;
+  let quien = participantes(msgs);
+  if (carpetaActual.id === "SENT" || carpetaActual.id === "DRAFT"){
+    const mio = msgs.filter(m => (m.labelIds || []).includes(carpetaActual.id)).pop() || f.ultimo;
+    quien = "Para: " + nombreVisible(cabecera(mio, "To"));
+  }
+  let t = marcados.has(f.id) ? "Marcado. " : "";
+  if (sinLeer) t += "No leído. ";
+  if (l.includes("STARRED")) t += "Destacado. ";
+  t += quien + ". " + (cabecera(msgs[0], "Subject") || "(sin asunto)") + ". " + msgs.length + " mensajes" +
+    (sinLeer ? ", " + sinLeer + " sin leer" : "") + (f.hilo.expandido ? ", expandida" : "") + ". " + fechaCorta(Number(f.ultimo.internalDate));
+  if (msgs.some(m => m.payload && /multipart\/mixed/i.test(m.payload.mimeType))) t += ". Con adjuntos";
+  return t;
+}
 function textoOpcion(m){
+  if (m.hilo) return textoConversacion(m);
   const l = m.labelIds || [];
   const enviado = carpetaActual.id === "SENT" || carpetaActual.id === "DRAFT";
   const quien = enviado ? "Para: " + nombreVisible(cabecera(m, "To")) : nombreVisible(cabecera(m, "From"));
@@ -750,6 +913,7 @@ function crearOpcion(m){
   d.className = "opcion"; d.id = "m-" + m.id;
   d.setAttribute("role", "option"); d.setAttribute("aria-selected", "false");
   d.tabIndex = -1;
+  d.classList.toggle("hija", !m.hilo && hilos.some(h => h.expandido && h.msgs.length > 1 && h.msgs.includes(m)));
   actualizarOpcion(d, m);
   d.addEventListener("click", () => { seleccionar(mensajes.indexOf(m), true); abrirMensaje(m.id); });
   return d;
@@ -795,7 +959,7 @@ function mensajeSeleccionado(){
 function volverALista(){
   $("lector").hidden = true;
   const ops = opciones();
-  const i = abierto ? mensajes.findIndex(m => m.id === abierto.id) : indiceActual();
+  const i = abierto ? indiceDeMensaje(abierto.id) : indiceActual();
   abierto = null;
   if (ops.length) seleccionar(i < 0 ? indiceActual() : i, true);
 }
@@ -987,6 +1151,9 @@ async function traducirMensaje(){
 }
 
 async function abrirMensaje(id){
+  // Una conversación se abre en su primer mensaje sin leer o, si ya se leyó todo, en el más reciente.
+  const conv = mensajes.find(f => f.id === id && f.hilo);
+  if (conv) id = (conv.hilo.msgs.find(m => (m.labelIds || []).includes("UNREAD")) || conv.ultimo).id;
   anunciar("Abriendo mensaje…");
   try {
     const m = await api("messages/" + id + "?format=full");
@@ -995,7 +1162,11 @@ async function abrirMensaje(id){
     m.contenido = contenido;
     abierto = m; formatoHTML = false;
     $("btnNoSpam").hidden = !(m.labelIds || []).includes("SPAM");
-    $("tituloMensaje").textContent = cabecera(m, "Subject") || "(sin asunto)";
+    const h = hiloDe(m.id);
+    const pos = h && h.msgs.length > 1 ? " (mensaje " + (h.msgs.findIndex(x => x.id === m.id) + 1) + " de " + h.msgs.length + ")" : "";
+    $("tituloMensaje").textContent = (cabecera(m, "Subject") || "(sin asunto)") + pos;
+    $("btnMsgAnterior").hidden = !vecinoAbierto(-1);
+    $("btnMsgSiguiente").hidden = !vecinoAbierto(1);
     const cab = $("cabeceras"); cab.innerHTML = "";
     [["De", "From"], ["Para", "To"], ["CC", "Cc"], ["Responder a", "Reply-To"]].forEach(([etq, h]) => {
       const v = cabecera(m, h);
@@ -1022,7 +1193,7 @@ async function abrirMensaje(id){
     $("lector").hidden = false;
     $("tituloMensaje").focus();
     anunciar("");
-    if ((m.labelIds || []).includes("UNREAD")) cambiarEtiquetas(m.id, [], ["UNREAD"], true);
+    if ((m.labelIds || []).includes("UNREAD")) cambiarEtiquetas(m.id, [], ["UNREAD"]);
   } catch(e){ if (token) anunciar(errorTexto(e)); }
 }
 
@@ -1109,25 +1280,36 @@ async function descargarTodo(){
   finally { descargandoTodo = false; }
 }
 $("btnDescargarTodo").addEventListener("click", descargarTodo);
+$("btnMsgAnterior").addEventListener("click", () => irAVecino(-1));
+$("btnMsgSiguiente").addEventListener("click", () => irAVecino(1));
 
 /* ===================== ACCIONES ===================== */
-async function cambiarEtiquetas(id, agregar, quitar, silencioso){
-  await api("messages/" + id + "/modify", {method: "POST", json: {addLabelIds: agregar, removeLabelIds: quitar}});
-  const m = mensajes.find(x => x.id === id);
-  if (m){
-    m.labelIds = (m.labelIds || []).filter(l => !quitar.includes(l)).concat(agregar);
-    const op = $("m-" + id); if (op) actualizarOpcion(op, m);
-  }
-  if (abierto && abierto.id === id) abierto.labelIds = (abierto.labelIds || []).filter(l => !quitar.includes(l)).concat(agregar);
+function etiquetasLocales(ids, agregar, quitar){
+  const nuevas = m => { m.labelIds = (m.labelIds || []).filter(l => !quitar.includes(l) && !agregar.includes(l)).concat(agregar); };
+  ids.forEach(id => { const m = mensajeCargado(id); if (m) nuevas(m); });
+  if (abierto && ids.includes(abierto.id)) nuevas(abierto);
+  refrescarFilas(ids);
 }
-function quitarDeLista(id, aviso){
-  const i = mensajes.findIndex(m => m.id === id);
-  if (i >= 0){ mensajes.splice(i, 1); const op = $("m-" + id); if (op) op.remove(); }
-  marcados.delete(id);
+async function cambiarEtiquetas(ids, agregar, quitar){
+  ids = [].concat(ids);
+  if (ids.length === 1) await api("messages/" + ids[0] + "/modify", {method: "POST", json: {addLabelIds: agregar, removeLabelIds: quitar}});
+  else for (let k = 0; k < ids.length; k += 1000) // máximo que acepta Gmail por pedido
+    await api("messages/batchModify", {method: "POST", json: {ids: ids.slice(k, k + 1000), addLabelIds: agregar, removeLabelIds: quitar}});
+  etiquetasLocales(ids, agregar, quitar);
+}
+async function enviarAPapelera(ids){
+  for (let k = 0; k < ids.length; k += 10)
+    await Promise.all(ids.slice(k, k + 10).map(id => api("messages/" + id + "/trash", {method: "POST"})));
+}
+// Después de archivar, borrar o sacar de spam: ajusta la lista y deja el foco en la fila que corresponde.
+function terminarAccion(ids, borrados, aviso){
+  const primero = Math.max(0, Math.min(...ids.map(indiceDeMensaje).filter(i => i >= 0), mensajes.length));
+  if (!depurarLista(borrados ? ids : [])){ anunciar(aviso); return false; }
   $("lector").hidden = true; abierto = null;
   anunciar(aviso);
-  if (mensajes.length) seleccionar(Math.min(i, mensajes.length - 1), true);
+  if (mensajes.length) seleccionar(Math.min(primero, mensajes.length - 1), true);
   else $("buscar").focus();
+  return true;
 }
 function objetivo(){ return abierto || mensajeSeleccionado(); }
 
@@ -1137,12 +1319,14 @@ function alternarMarca(){
   const m = mensajeSeleccionado(); if (!m) return;
   if (marcados.has(m.id)) marcados.delete(m.id); else marcados.add(m.id);
   const op = $("m-" + m.id); if (op) actualizarOpcion(op, m);
-  anunciar((marcados.has(m.id) ? "Marcado. " : "Desmarcado. ") + (marcados.size === 1 ? "1 mensaje marcado en total." : marcados.size ? marcados.size + " mensajes marcados en total." : "Ninguno marcado."));
+  anunciar((marcados.has(m.id) ? "Marcado. " : "Desmarcado. ") + (marcados.size === 1 ? "1 marcado en total." : marcados.size ? marcados.size + " marcados en total." : "Ninguno marcado."));
 }
 function marcarTodos(){
   mensajes.forEach(m => marcados.add(m.id));
   mensajes.forEach(m => { const op = $("m-" + m.id); if (op) actualizarOpcion(op, m); });
-  anunciar(mensajes.length === 1 ? "Marcado el único mensaje de la lista." : "Marcados los " + mensajes.length + " mensajes de la lista.");
+  const n = hilos.length;
+  if (listaAgrupada) anunciar(n === 1 ? "Marcada la única conversación de la lista." : "Marcadas las " + n + " conversaciones de la lista.");
+  else anunciar(n === 1 ? "Marcado el único mensaje de la lista." : "Marcados los " + n + " mensajes de la lista.");
 }
 function desmarcarTodos(){
   const ids = Array.from(marcados); marcados.clear();
@@ -1151,39 +1335,27 @@ function desmarcarTodos(){
 }
 async function accionMarcados(tipo){
   const nospam = tipo === "nospam";
-  const ids = mensajes.filter(m => marcados.has(m.id) && (!nospam || (m.labelIds || []).includes("SPAM"))).map(m => m.id);
+  const filas = mensajes.filter(m => marcados.has(m.id));
+  const ids = Array.from(new Set(filas.flatMap(idsDeFila))).filter(id => !nospam || (mensajeCargado(id).labelIds || []).includes("SPAM"));
   if (!ids.length){ if (nospam) anunciar("Ninguno de los mensajes marcados está en spam."); return; }
   const pregunta = tipo === "papelera"
-    ? (ids.length === 1 ? "¿Desea borrar el mensaje seleccionado?" : "¿Desea borrar los mensajes seleccionados?")
+    ? filas.some(f => f.hilo) ? "¿Desea borrar los " + ids.length + " mensajes seleccionados? Hay conversaciones completas." : (ids.length === 1 ? "¿Desea borrar el mensaje seleccionado?" : "¿Desea borrar los mensajes seleccionados?")
     : nospam ? (ids.length === 1 ? "¿Mover el mensaje marcado a Recibidos? No es spam." : "¿Mover los " + ids.length + " mensajes marcados a Recibidos? No son spam.")
     : "¿Archivar " + (ids.length === 1 ? "el mensaje marcado" : "los " + ids.length + " mensajes marcados") + "?";
   if (!confirm(pregunta)){ seleccionar(indiceActual(), true); return; }
   anunciar("Procesando " + cantidad(ids.length) + "…");
   try {
-    if (tipo === "papelera"){
-      for (let k = 0; k < ids.length; k += 10)
-        await Promise.all(ids.slice(k, k + 10).map(id => api("messages/" + id + "/trash", {method: "POST"})));
-    } else if (nospam){
-      await api("messages/batchModify", {method: "POST", json: {ids, addLabelIds: ["INBOX"], removeLabelIds: ["SPAM"]}});
-    } else {
-      await api("messages/batchModify", {method: "POST", json: {ids, removeLabelIds: ["INBOX"]}});
-    }
-    const quitarVista = tipo === "papelera" || (nospam && carpetaActual.id === "SPAM" && !carpetaActual.q) || (!nospam && carpetaActual.id === "INBOX" && !carpetaActual.q);
-    let primero = mensajes.length;
-    if (quitarVista){
-      ids.forEach(id => {
-        const i = mensajes.findIndex(m => m.id === id);
-        if (i >= 0){ primero = Math.min(primero, i); mensajes.splice(i, 1); const op = $("m-" + id); if (op) op.remove(); }
-      });
-    } else {
-      ids.forEach(id => { const m = mensajes.find(x => x.id === id); if (m) m.labelIds = (m.labelIds || []).filter(l => l !== "INBOX" && !(nospam && l === "SPAM")).concat(nospam ? ["INBOX"] : []); });
-    }
+    if (tipo === "papelera") await enviarAPapelera(ids);
+    else await cambiarEtiquetas(ids, nospam ? ["INBOX"] : [], [nospam ? "SPAM" : "INBOX"]);
     marcados.clear();
-    mensajes.forEach(m => { const op = $("m-" + m.id); if (op) actualizarOpcion(op, m); });
-    if (nospam) anunciar(ids.length === 1 ? "1 mensaje movido a Recibidos." : ids.length + " mensajes movidos a Recibidos.");
-    else anunciar(ids.length === 1 ? (tipo === "papelera" ? "1 mensaje enviado a la papelera." : "1 mensaje archivado.") : ids.length + (tipo === "papelera" ? " mensajes enviados a la papelera." : " mensajes archivados."));
-    if (mensajes.length) seleccionar(quitarVista ? Math.min(primero, mensajes.length - 1) : indiceActual(), true);
-    else $("buscar").focus();
+    const n = ids.length;
+    const aviso = nospam ? (n === 1 ? "1 mensaje movido a Recibidos." : n + " mensajes movidos a Recibidos.")
+      : n === 1 ? (tipo === "papelera" ? "1 mensaje enviado a la papelera." : "1 mensaje archivado.")
+      : n + (tipo === "papelera" ? " mensajes enviados a la papelera." : " mensajes archivados.");
+    if (!terminarAccion(ids, tipo === "papelera", aviso)){
+      mensajes.forEach(m => { const op = $("m-" + m.id); if (op) actualizarOpcion(op, m); });
+      seleccionar(indiceActual(), true);
+    }
   } catch(e){ if (token) anunciar("No se completó: " + errorTexto(e) + " Pulsa Actualizar para ver el estado real."); }
 }
 
@@ -1191,32 +1363,33 @@ async function accion(nombre){
   if (!abierto && marcados.size && (nombre === "papelera" || nombre === "archivar" || nombre === "nospam")) return accionMarcados(nombre);
   const m = objetivo();
   if (!m && nombre !== "nuevo"){ anunciar("No hay ningún mensaje seleccionado."); return; }
+  // Sobre una conversación de la lista, la acción vale para todos sus mensajes; con un mensaje abierto, solo para ese.
+  const ids = idsDeFila(m); const conv = !!m.hilo;
   try {
     switch (nombre){
       case "responder": return prepararRespuesta("responder");
       case "todos": return prepararRespuesta("todos");
       case "reenviar": return prepararRespuesta("reenviar");
       case "archivar":
-        await cambiarEtiquetas(m.id, [], ["INBOX"], true);
-        if (carpetaActual.id === "INBOX" && !carpetaActual.q) quitarDeLista(m.id, "Mensaje archivado.");
-        else anunciar("Mensaje archivado.");
+        await cambiarEtiquetas(ids, [], ["INBOX"]);
+        terminarAccion(ids, false, conv ? "Conversación archivada, " + ids.length + " mensajes." : "Mensaje archivado.");
         return;
       case "nospam":
         if (!(m.labelIds || []).includes("SPAM")){ anunciar("Este mensaje no está en spam."); return; }
-        await cambiarEtiquetas(m.id, ["INBOX"], ["SPAM"], true);
+        await cambiarEtiquetas(ids, ["INBOX"], ["SPAM"]);
         $("btnNoSpam").hidden = true;
-        if (carpetaActual.id === "SPAM" && !carpetaActual.q) quitarDeLista(m.id, "No es spam. Mensaje movido a Recibidos.");
-        else anunciar("No es spam. Mensaje movido a Recibidos.");
+        terminarAccion(ids, false, conv ? "No es spam. Conversación movida a Recibidos." : "No es spam. Mensaje movido a Recibidos.");
         return;
       case "papelera":
-        await api("messages/" + m.id + "/trash", {method: "POST"});
-        quitarDeLista(m.id, "Mensaje enviado a la papelera.");
+        if (conv && !confirm("¿Desea borrar la conversación completa? Son " + ids.length + " mensajes.")){ seleccionar(indiceActual(), true); return; }
+        await enviarAPapelera(ids);
+        terminarAccion(ids, true, conv ? "Conversación enviada a la papelera, " + ids.length + " mensajes." : "Mensaje enviado a la papelera.");
         return;
       case "noleido": {
         const noLeido = (m.labelIds || []).includes("UNREAD");
-        if (noLeido){ await cambiarEtiquetas(m.id, [], ["UNREAD"], true); anunciar("Marcado como leído."); }
+        if (noLeido){ await cambiarEtiquetas(ids, [], ["UNREAD"]); anunciar(conv ? "Conversación marcada como leída." : "Marcado como leído."); }
         else {
-          await cambiarEtiquetas(m.id, ["UNREAD"], [], true);
+          await cambiarEtiquetas(conv ? m.ultimo.id : m.id, ["UNREAD"], []);
           anunciar("Marcado como no leído.");
           if (abierto) volverALista();
         }
@@ -1224,8 +1397,8 @@ async function accion(nombre){
       }
       case "destacar": {
         const est = (m.labelIds || []).includes("STARRED");
-        if (est) await cambiarEtiquetas(m.id, [], ["STARRED"], true);
-        else await cambiarEtiquetas(m.id, ["STARRED"], [], true);
+        if (est) await cambiarEtiquetas(ids, [], ["STARRED"]);
+        else await cambiarEtiquetas(conv ? m.ultimo.id : m.id, ["STARRED"], []);
         $("btnDestacar").textContent = est ? "Destacar (S)" : "Quitar destacado (S)";
         anunciar(est ? "Se quitó el destacado." : "Mensaje destacado.");
         return;
@@ -1318,7 +1491,7 @@ async function prepararRespuesta(tipo){
   if (!m){
     const sel = mensajeSeleccionado(); if (!sel) return;
     anunciar("Preparando…");
-    m = await api("messages/" + sel.id + "?format=full");
+    m = await api("messages/" + (sel.hilo ? sel.ultimo.id : sel.id) + "?format=full");
     const c = {texto: "", html: "", adjuntos: []}; recorrerPartes(m.payload, c); m.contenido = c;
   }
   const asuntoOrig = cabecera(m, "Subject");
@@ -1655,6 +1828,9 @@ $("lista").addEventListener("keydown", ev => {
     case "End": i = ops.length - 1; break;
     case "PageDown": i += 10; break;
     case "PageUp": i -= 10; break;
+    case "ArrowRight": case "ArrowLeft":
+      if (ev.altKey || ev.ctrlKey || ev.metaKey) return; // Alt+flecha es del navegador
+      ev.preventDefault(); flechaConversacion(ev.key === "ArrowRight"); return;
     case "Enter": case "o": case "O":
       ev.preventDefault(); { const m = mensajeSeleccionado(); if (m) abrirMensaje(m.id); } return;
     case " ":
@@ -1993,7 +2169,7 @@ aplicarApariencia();
 function ponerCantidad(n){
   porPagina = n;
   try { localStorage.setItem("correosPorCarga", String(n)); } catch(e){}
-  $("btnMas").textContent = "Cargar " + n + " mensajes más";
+  ponerTextoMas();
   // Solo se recarga si no se pierde nada: ni un mensaje abierto ni las marcas.
   if (token && !$("app").hidden && !abierto && !marcados.size){ abrirCarpeta(carpetaActual, true); return; }
   anunciar("Se mostrarán " + n + " correos" + (token ? " la próxima vez que actualices o abras una carpeta." : " al iniciar sesión."));
@@ -2039,7 +2215,12 @@ const MENUS = [
     "-",
     {t: "Marcar o desmarcar mensaje", a: "Espacio", f: enCorreo(() => alternarMarca())},
     {t: "Marcar todos", a: "Ctrl+A", f: enCorreo(() => marcarTodos())},
-    {t: "Quitar todas las marcas", a: "Esc", f: enCorreo(() => desmarcarTodos())}
+    {t: "Quitar todas las marcas", a: "Esc", f: enCorreo(() => desmarcarTodos())},
+    "-",
+    {t: "Agrupar por conversaciones", check: "agrupar", f: () => alternarAgrupar()},
+    {t: "Expandir o contraer conversación", a: "Flecha derecha o izquierda", f: enCorreo(() => { if (abierto) volverALista(); alternarConversacion(); })},
+    {t: "Mensaje anterior de la conversación", f: enCorreo(() => irAVecino(-1))},
+    {t: "Mensaje siguiente de la conversación", f: enCorreo(() => irAVecino(1))}
   ]},
   {nombre: "Ir", items: [
     {t: "Recibidos", f: irCarpeta("INBOX", "Recibidos")},
@@ -2146,6 +2327,7 @@ function refrescarEstados(ul){
     const it = x._item; if (!it) return;
     if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : ajustes.tema) === it.valor ? "true" : "false");
     if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
+    if (it.check === "agrupar") x.setAttribute("aria-checked", agrupar ? "true" : "false");
     if (it.check === "previa") x.setAttribute("aria-checked", vistaPrevia ? "true" : "false");
     if (it.check === "letra") x.setAttribute("aria-checked", ajustes.letra !== "normal" ? "true" : "false");
   });
@@ -2309,6 +2491,7 @@ function opcionesContextoMensaje(){
   const esSpam = carpetaActual.id === "SPAM" || l.includes("SPAM");
   return [
     {t: "Abrir", a: "Intro", f: () => abrirMensaje(m.id)},
+    ...(filaConversacion(m) ? [{t: filaConversacion(m).hilo.expandido ? "Contraer conversación" : "Expandir conversación", f: () => alternarConversacion()}] : []),
     ...(esSpam ? [{t: "No es spam, mover a Recibidos" + marc, f: () => accion("nospam")}] : []),
     {t: "Responder", a: "R", f: () => accion("responder")},
     {t: "Responder a todos", a: "T", f: () => accion("todos")},
@@ -2320,7 +2503,7 @@ function opcionesContextoMensaje(){
     {t: l.includes("STARRED") ? "Quitar destacado" : "Destacar", a: "S", f: () => accion("destacar")},
     {t: "Traducir al español", a: "I", f: () => traducirMensaje()},
     "-",
-    {t: marcados.has(m.id) ? "Desmarcar este mensaje" : "Marcar este mensaje", a: "Espacio", f: () => alternarMarca()},
+    {t: marcados.has(m.id) ? (m.hilo ? "Desmarcar esta conversación" : "Desmarcar este mensaje") : (m.hilo ? "Marcar esta conversación" : "Marcar este mensaje"), a: "Espacio", f: () => alternarMarca()},
     {t: "Marcar todos", a: "Ctrl+A", f: () => marcarTodos()},
     ...(n ? [{t: "Quitar todas las marcas", a: "Esc", f: () => desmarcarTodos()}] : []),
     "-",
