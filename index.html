@@ -201,6 +201,7 @@ section.caja{max-width:900px;padding:16px}
           <button type="button" id="btnMasAcciones" class="sec" aria-haspopup="menu" aria-expanded="false" aria-controls="menuMensaje">Más acciones</button>
           <ul id="menuMensaje" class="menu" role="menu" aria-label="Más acciones" hidden>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="nospam" id="btnNoSpam" hidden>No es spam, mover a Recibidos</button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="recibidos" id="btnARecibidos" hidden>Mover a Recibidos</button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="archivar">Archivar<span class="atajo" aria-hidden="true">E</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="papelera">Enviar a la papelera<span class="atajo" aria-hidden="true">Supr</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="noleido">Marcar como no leído<span class="atajo" aria-hidden="true">U</span></button></li>
@@ -339,6 +340,7 @@ section.caja{max-width:900px;padding:16px}
     <li>N: redactar mensaje nuevo.</li>
     <li>R: responder. T: responder a todos. F: reenviar.</li>
     <li>E: archivar. Supr: enviar a la papelera.</li>
+    <li>Archivar no borra: saca el correo de Recibidos y lo deja en la carpeta Archivados (menú Ir). Si archivaste o borraste uno sin querer, búscalo en Archivados o en la Papelera y elige «Mover a Recibidos» en el menú Mensaje o con la tecla Aplicaciones. Gmail vacía la papelera a los 30 días.</li>
     <li>Espacio: marcar o desmarcar el mensaje. Control+A: marcar todos los de la lista. Escape: quitar todas las marcas.</li>
     <li>Con mensajes marcados, Supr los envía todos a la papelera y E los archiva todos; la app pide confirmación y basta con pulsar Intro.</li>
     <li>U: marcar como leído o no leído. S: destacar o quitar destacado.</li>
@@ -671,8 +673,12 @@ async function arrancar(sinContactos){
 /* ===================== CARPETAS ===================== */
 const SISTEMA = [
   ["INBOX", "Recibidos"], ["STARRED", "Destacados"], ["IMPORTANT", "Importantes"],
-  ["SENT", "Enviados"], ["DRAFT", "Borradores"], ["SPAM", "Spam"], ["TRASH", "Papelera"], ["", "Todos los mensajes"]
+  ["SENT", "Enviados"], ["DRAFT", "Borradores"], ["ARCHIVO", "Archivados"], ["SPAM", "Spam"], ["TRASH", "Papelera"], ["", "Todos los mensajes"]
 ];
+// Gmail no tiene una carpeta de archivados: son los correos que no están en ninguna de estas.
+const NO_ARCHIVADO = ["INBOX", "SENT", "DRAFT", "SPAM", "TRASH"];
+const BUSCAR_ARCHIVADOS = "-in:inbox -in:sent -in:drafts -in:chats";
+function archivado(m){ return !(m.labelIds || []).some(l => NO_ARCHIVADO.includes(l)); }
 async function cargarCarpetas(){
   const [r, inbox] = await Promise.all([api("labels"), api("labels/INBOX").catch(() => null)]);
   const ul = $("carpetas"); ul.innerHTML = "";
@@ -743,8 +749,8 @@ function depurarLista(borrados){
   const fuera = new Set(borrados); const antes = hilos.reduce((s, h) => s + h.msgs.length, 0);
   const c = carpetaActual.q ? "" : carpetaActual.id;
   const tiene = m => (m.labelIds || []).includes(c);
-  hilos.forEach(h => { h.msgs = h.msgs.filter(m => !fuera.has(m.id) && (c !== "SPAM" || tiene(m))); });
-  hilos = hilos.filter(h => h.msgs.length && (c !== "INBOX" || h.msgs.some(tiene)));
+  hilos.forEach(h => { h.msgs = h.msgs.filter(m => !fuera.has(m.id) && ((c !== "SPAM" && c !== "TRASH") || tiene(m))); });
+  hilos = hilos.filter(h => h.msgs.length && (c !== "INBOX" || h.msgs.some(tiene)) && (c !== "ARCHIVO" || h.msgs.some(archivado)));
   if (hilos.reduce((s, h) => s + h.msgs.length, 0) === antes) return false;
   repintarLista();
   return true;
@@ -829,6 +835,7 @@ async function cargarPagina(enfocar, aviso = ""){
   try {
     const p = new URLSearchParams({maxResults: porPagina});
     if (carpetaActual.q) p.set("q", carpetaActual.q);
+    else if (carpetaActual.id === "ARCHIVO") p.set("q", BUSCAR_ARCHIVADOS);
     else if (carpetaActual.id) p.set("labelIds", carpetaActual.id);
     if (carpetaActual.id === "SPAM" || carpetaActual.id === "TRASH") p.set("includeSpamTrash", "true");
     if (siguientePagina) p.set("pageToken", siguientePagina);
@@ -1162,6 +1169,7 @@ async function abrirMensaje(id){
     m.contenido = contenido;
     abierto = m; formatoHTML = false;
     $("btnNoSpam").hidden = !(m.labelIds || []).includes("SPAM");
+    $("btnARecibidos").hidden = (m.labelIds || []).some(l => l === "INBOX" || l === "SPAM" || l === "DRAFT");
     const h = hiloDe(m.id);
     const pos = h && h.msgs.length > 1 ? " (mensaje " + (h.msgs.findIndex(x => x.id === m.id) + 1) + " de " + h.msgs.length + ")" : "";
     $("tituloMensaje").textContent = (cabecera(m, "Subject") || "(sin asunto)") + pos;
@@ -1297,6 +1305,20 @@ async function cambiarEtiquetas(ids, agregar, quitar){
     await api("messages/batchModify", {method: "POST", json: {ids: ids.slice(k, k + 1000), addLabelIds: agregar, removeLabelIds: quitar}});
   etiquetasLocales(ids, agregar, quitar);
 }
+// Para volver a Recibidos, todos salen de la papelera; los enviados por uno mismo no se ponen en Recibidos, salvo que no haya otros.
+function etiquetasDe(id){ return (mensajeCargado(id) || abierto || {}).labelIds || []; }
+function planRecibidos(ids){
+  const papelera = ids.filter(id => etiquetasDe(id).includes("TRASH"));
+  const ajenos = ids.filter(id => !etiquetasDe(id).includes("SENT"));
+  const mover = (ajenos.length ? ajenos : ids).filter(id => !etiquetasDe(id).includes("INBOX"));
+  return {papelera, mover, todos: ids.filter(id => papelera.includes(id) || mover.includes(id))};
+}
+async function moverARecibidos({papelera, mover}){
+  for (let k = 0; k < papelera.length; k += 10)
+    await Promise.all(papelera.slice(k, k + 10).map(id => api("messages/" + id + "/untrash", {method: "POST"})));
+  etiquetasLocales(papelera, [], ["TRASH"]);
+  if (mover.length) await cambiarEtiquetas(mover, ["INBOX"], ["SPAM"]);
+}
 async function enviarAPapelera(ids){
   for (let k = 0; k < ids.length; k += 10)
     await Promise.all(ids.slice(k, k + 10).map(id => api("messages/" + id + "/trash", {method: "POST"})));
@@ -1334,11 +1356,15 @@ function desmarcarTodos(){
   anunciar("Se quitaron todas las marcas.");
 }
 async function accionMarcados(tipo){
-  const nospam = tipo === "nospam";
+  const nospam = tipo === "nospam", recibidos = tipo === "recibidos";
   const filas = mensajes.filter(m => marcados.has(m.id));
-  const ids = Array.from(new Set(filas.flatMap(idsDeFila))).filter(id => !nospam || (mensajeCargado(id).labelIds || []).includes("SPAM"));
+  let ids = Array.from(new Set(filas.flatMap(idsDeFila))).filter(id => !nospam || (mensajeCargado(id).labelIds || []).includes("SPAM"));
   if (!ids.length){ if (nospam) anunciar("Ninguno de los mensajes marcados está en spam."); return; }
-  const pregunta = tipo === "papelera"
+  const plan = recibidos && planRecibidos(ids);
+  if (plan) ids = plan.todos;
+  if (!ids.length){ anunciar("Los mensajes marcados ya están en Recibidos."); return; }
+  const pregunta = recibidos ? (ids.length === 1 ? "¿Mover el mensaje marcado a Recibidos?" : "¿Mover los " + ids.length + " mensajes marcados a Recibidos?")
+    : tipo === "papelera"
     ? filas.some(f => f.hilo) ? "¿Desea borrar los " + ids.length + " mensajes seleccionados? Hay conversaciones completas." : (ids.length === 1 ? "¿Desea borrar el mensaje seleccionado?" : "¿Desea borrar los mensajes seleccionados?")
     : nospam ? (ids.length === 1 ? "¿Mover el mensaje marcado a Recibidos? No es spam." : "¿Mover los " + ids.length + " mensajes marcados a Recibidos? No son spam.")
     : "¿Archivar " + (ids.length === 1 ? "el mensaje marcado" : "los " + ids.length + " mensajes marcados") + "?";
@@ -1346,10 +1372,11 @@ async function accionMarcados(tipo){
   anunciar("Procesando " + cantidad(ids.length) + "…");
   try {
     if (tipo === "papelera") await enviarAPapelera(ids);
+    else if (plan) await moverARecibidos(plan);
     else await cambiarEtiquetas(ids, nospam ? ["INBOX"] : [], [nospam ? "SPAM" : "INBOX"]);
     marcados.clear();
     const n = ids.length;
-    const aviso = nospam ? (n === 1 ? "1 mensaje movido a Recibidos." : n + " mensajes movidos a Recibidos.")
+    const aviso = nospam || recibidos ? (n === 1 ? "1 mensaje movido a Recibidos." : n + " mensajes movidos a Recibidos.")
       : n === 1 ? (tipo === "papelera" ? "1 mensaje enviado a la papelera." : "1 mensaje archivado.")
       : n + (tipo === "papelera" ? " mensajes enviados a la papelera." : " mensajes archivados.");
     if (!terminarAccion(ids, tipo === "papelera", aviso)){
@@ -1360,7 +1387,7 @@ async function accionMarcados(tipo){
 }
 
 async function accion(nombre){
-  if (!abierto && marcados.size && (nombre === "papelera" || nombre === "archivar" || nombre === "nospam")) return accionMarcados(nombre);
+  if (!abierto && marcados.size && (nombre === "papelera" || nombre === "archivar" || nombre === "nospam" || nombre === "recibidos")) return accionMarcados(nombre);
   const m = objetivo();
   if (!m && nombre !== "nuevo"){ anunciar("No hay ningún mensaje seleccionado."); return; }
   // Sobre una conversación de la lista, la acción vale para todos sus mensajes; con un mensaje abierto, solo para ese.
@@ -1372,8 +1399,17 @@ async function accion(nombre){
       case "reenviar": return prepararRespuesta("reenviar");
       case "archivar":
         await cambiarEtiquetas(ids, [], ["INBOX"]);
+        $("btnARecibidos").hidden = false;
         terminarAccion(ids, false, conv ? "Conversación archivada, " + ids.length + " mensajes." : "Mensaje archivado.");
         return;
+      case "recibidos": {
+        const plan = planRecibidos(ids);
+        if (!plan.todos.length){ anunciar(conv ? "Esta conversación ya está en Recibidos." : "Este mensaje ya está en Recibidos."); return; }
+        await moverARecibidos(plan);
+        $("btnNoSpam").hidden = true; $("btnARecibidos").hidden = true;
+        terminarAccion(ids, false, conv ? "Conversación movida a Recibidos." : "Mensaje movido a Recibidos.");
+        return;
+      }
       case "nospam":
         if (!(m.labelIds || []).includes("SPAM")){ anunciar("Este mensaje no está en spam."); return; }
         await cambiarEtiquetas(ids, ["INBOX"], ["SPAM"]);
@@ -2207,6 +2243,7 @@ const MENUS = [
     "-",
     {t: "Archivar", a: "E", f: enCorreo(() => accion("archivar"))},
     {t: "Enviar a la papelera", a: "Supr", f: enCorreo(() => accion("papelera"))},
+    {t: "Mover a Recibidos", f: enCorreo(() => accion("recibidos"))},
     {t: "No es spam, mover a Recibidos", f: enCorreo(() => accion("nospam"))},
     {t: "Marcar como leído o no leído", a: "U", f: enCorreo(() => accion("noleido"))},
     {t: "Destacar o quitar destacado", a: "S", f: enCorreo(() => accion("destacar"))},
@@ -2227,6 +2264,7 @@ const MENUS = [
     {t: "Destacados", f: irCarpeta("STARRED", "Destacados")},
     {t: "Enviados", f: irCarpeta("SENT", "Enviados")},
     {t: "Borradores", f: irCarpeta("DRAFT", "Borradores")},
+    {t: "Archivados", f: irCarpeta("ARCHIVO", "Archivados")},
     {t: "Todos los mensajes", f: irCarpeta("", "Todos los mensajes")},
     {t: "Spam", f: irCarpeta("SPAM", "Spam")},
     {t: "Papelera", f: irCarpeta("TRASH", "Papelera")},
@@ -2497,6 +2535,7 @@ function opcionesContextoMensaje(){
     {t: "Responder a todos", a: "T", f: () => accion("todos")},
     {t: "Reenviar", a: "F", f: () => accion("reenviar")},
     "-",
+    ...(!esSpam && carpetaActual.id !== "INBOX" ? [{t: "Mover a Recibidos" + marc, f: () => accion("recibidos")}] : []),
     {t: "Archivar" + marc, a: "E", f: () => accion("archivar")},
     {t: "Enviar a la papelera" + marc, a: "Supr", f: () => accion("papelera")},
     {t: l.includes("UNREAD") ? "Marcar como leído" : "Marcar como no leído", a: "U", f: () => accion("noleido")},
