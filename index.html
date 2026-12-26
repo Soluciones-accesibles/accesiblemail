@@ -202,8 +202,8 @@ section.caja{max-width:900px;padding:16px}
           <ul id="menuMensaje" class="menu" role="menu" aria-label="Más acciones" hidden>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="nospam" id="btnNoSpam" hidden>No es spam, mover a Recibidos</button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="recibidos" id="btnARecibidos" hidden>Mover a Recibidos</button></li>
-            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="archivar">Archivar<span class="atajo" aria-hidden="true">E</span></button></li>
-            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="papelera">Enviar a la papelera<span class="atajo" aria-hidden="true">Supr</span></button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="archivar" id="btnArchivar">Archivar<span class="atajo" aria-hidden="true">E</span></button></li>
+            <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="papelera" id="btnPapelera">Enviar a la papelera<span class="atajo" aria-hidden="true">Supr</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="noleido">Marcar como no leído<span class="atajo" aria-hidden="true">U</span></button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" data-accion="destacar" id="btnDestacar">Destacar (S)</button></li>
             <li role="none"><button type="button" role="menuitem" tabindex="-1" id="btnTraducir">Traducir al español<span class="atajo" aria-hidden="true">I</span></button></li>
@@ -1169,6 +1169,8 @@ async function abrirMensaje(id){
     m.contenido = contenido;
     abierto = m; formatoHTML = false;
     $("btnNoSpam").hidden = !(m.labelIds || []).includes("SPAM");
+    $("btnArchivar").hidden = !(m.labelIds || []).includes("INBOX");
+    $("btnPapelera").hidden = (m.labelIds || []).includes("TRASH");
     $("btnARecibidos").hidden = (m.labelIds || []).some(l => l === "INBOX" || l === "SPAM" || l === "DRAFT");
     const h = hiloDe(m.id);
     const pos = h && h.msgs.length > 1 ? " (mensaje " + (h.msgs.findIndex(x => x.id === m.id) + 1) + " de " + h.msgs.length + ")" : "";
@@ -1355,6 +1357,11 @@ function desmarcarTodos(){
   ids.forEach(id => { const m = mensajes.find(x => x.id === id); const op = $("m-" + id); if (m && op) actualizarOpcion(op, m); });
   anunciar("Se quitaron todas las marcas.");
 }
+// Por qué no se puede archivar o borrar algo que ya no está en Recibidos.
+function yaFuera(ids){
+  const en = l => ids.every(id => etiquetasDe(id).includes(l));
+  return en("TRASH") ? "Ya está en la papelera." : en("SPAM") ? "Está en spam, no en Recibidos." : ids.some(id => archivado({labelIds: etiquetasDe(id)})) ? "Ya está archivado." : "No está en Recibidos, no hace falta archivarlo.";
+}
 async function accionMarcados(tipo){
   const nospam = tipo === "nospam", recibidos = tipo === "recibidos";
   const filas = mensajes.filter(m => marcados.has(m.id));
@@ -1363,6 +1370,12 @@ async function accionMarcados(tipo){
   const plan = recibidos && planRecibidos(ids);
   if (plan) ids = plan.todos;
   if (!ids.length){ anunciar("Los mensajes marcados ya están en Recibidos."); return; }
+  if (tipo === "archivar"){
+    const dentro = ids.filter(id => etiquetasDe(id).includes("INBOX"));
+    if (!dentro.length){ anunciar(yaFuera(ids)); return; }
+    ids = dentro;
+  }
+  if (tipo === "papelera" && ids.every(id => etiquetasDe(id).includes("TRASH"))){ anunciar(yaFuera(ids)); return; }
   const pregunta = recibidos ? (ids.length === 1 ? "¿Mover el mensaje marcado a Recibidos?" : "¿Mover los " + ids.length + " mensajes marcados a Recibidos?")
     : tipo === "papelera"
     ? filas.some(f => f.hilo) ? "¿Desea borrar los " + ids.length + " mensajes seleccionados? Hay conversaciones completas." : (ids.length === 1 ? "¿Desea borrar el mensaje seleccionado?" : "¿Desea borrar los mensajes seleccionados?")
@@ -1398,7 +1411,9 @@ async function accion(nombre){
       case "todos": return prepararRespuesta("todos");
       case "reenviar": return prepararRespuesta("reenviar");
       case "archivar":
+        if (!(m.labelIds || []).includes("INBOX")){ anunciar(yaFuera(ids)); return; }
         await cambiarEtiquetas(ids, [], ["INBOX"]);
+        $("btnArchivar").hidden = true;
         $("btnARecibidos").hidden = false;
         terminarAccion(ids, false, conv ? "Conversación archivada, " + ids.length + " mensajes." : "Mensaje archivado.");
         return;
@@ -1406,7 +1421,7 @@ async function accion(nombre){
         const plan = planRecibidos(ids);
         if (!plan.todos.length){ anunciar(conv ? "Esta conversación ya está en Recibidos." : "Este mensaje ya está en Recibidos."); return; }
         await moverARecibidos(plan);
-        $("btnNoSpam").hidden = true; $("btnARecibidos").hidden = true;
+        $("btnNoSpam").hidden = true; $("btnARecibidos").hidden = true; $("btnArchivar").hidden = false; $("btnPapelera").hidden = false;
         terminarAccion(ids, false, conv ? "Conversación movida a Recibidos." : "Mensaje movido a Recibidos.");
         return;
       }
@@ -1417,6 +1432,7 @@ async function accion(nombre){
         terminarAccion(ids, false, conv ? "No es spam. Conversación movida a Recibidos." : "No es spam. Mensaje movido a Recibidos.");
         return;
       case "papelera":
+        if (ids.every(id => etiquetasDe(id).includes("TRASH"))){ anunciar(yaFuera(ids)); return; }
         if (conv && !confirm("¿Desea borrar la conversación completa? Son " + ids.length + " mensajes.")){ seleccionar(indiceActual(), true); return; }
         await enviarAPapelera(ids);
         terminarAccion(ids, true, conv ? "Conversación enviada a la papelera, " + ids.length + " mensajes." : "Mensaje enviado a la papelera.");
@@ -2526,6 +2542,10 @@ function opcionesContextoMensaje(){
   const l = m.labelIds || [];
   const n = marcados.size;
   const marc = n ? " (" + (n === 1 ? "1 marcado" : n + " marcados") + ")" : "";
+  // Solo se ofrece lo que tiene sentido para el mensaje actual o, si hay marcas, para alguno de los marcados.
+  const ids = (n ? mensajes.filter(x => marcados.has(x.id)) : [m]).flatMap(idsDeFila);
+  const enRecibidos = ids.some(id => etiquetasDe(id).includes("INBOX"));
+  const enPapelera = ids.every(id => etiquetasDe(id).includes("TRASH"));
   const esSpam = carpetaActual.id === "SPAM" || l.includes("SPAM");
   return [
     {t: "Abrir", a: "Intro", f: () => abrirMensaje(m.id)},
@@ -2535,9 +2555,9 @@ function opcionesContextoMensaje(){
     {t: "Responder a todos", a: "T", f: () => accion("todos")},
     {t: "Reenviar", a: "F", f: () => accion("reenviar")},
     "-",
-    ...(!esSpam && carpetaActual.id !== "INBOX" ? [{t: "Mover a Recibidos" + marc, f: () => accion("recibidos")}] : []),
-    {t: "Archivar" + marc, a: "E", f: () => accion("archivar")},
-    {t: "Enviar a la papelera" + marc, a: "Supr", f: () => accion("papelera")},
+    ...(!esSpam && planRecibidos(ids).todos.length ? [{t: "Mover a Recibidos" + marc, f: () => accion("recibidos")}] : []),
+    ...(enRecibidos ? [{t: "Archivar" + marc, a: "E", f: () => accion("archivar")}] : []),
+    ...(enPapelera ? [] : [{t: "Enviar a la papelera" + marc, a: "Supr", f: () => accion("papelera")}]),
     {t: l.includes("UNREAD") ? "Marcar como leído" : "Marcar como no leído", a: "U", f: () => accion("noleido")},
     {t: l.includes("STARRED") ? "Quitar destacado" : "Destacar", a: "S", f: () => accion("destacar")},
     {t: "Traducir al español", a: "I", f: () => traducirMensaje()},
