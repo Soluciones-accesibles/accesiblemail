@@ -188,7 +188,7 @@ section.caja{max-width:900px;padding:16px}
     <section aria-labelledby="tituloLista">
       <h2 id="tituloLista">Recibidos</h2>
       <div id="lista" role="listbox" aria-labelledby="tituloLista"></div>
-      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar 25 mensajes más</button></div>
+      <div class="barra"><button id="btnMas" type="button" class="sec" hidden>Cargar 25 mensajes más</button> <button id="btnVaciar" type="button" class="sec" hidden>Vaciar la papelera…</button></div>
     </section>
     <section id="lector" aria-labelledby="tituloMensaje" hidden>
       <h2 id="tituloMensaje" tabindex="-1"></h2>
@@ -318,6 +318,19 @@ section.caja{max-width:900px;padding:16px}
   <p class="estadoDialogo" role="status" aria-live="polite"></p>
 </dialog>
 
+<!-- ============ VACIAR PAPELERA ============ -->
+<dialog id="dlgVaciar" aria-labelledby="tituloVaciar" aria-describedby="textoVaciar avisoVaciar">
+  <h2 id="tituloVaciar">Vaciar la papelera</h2>
+  <p id="textoVaciar"></p>
+  <p id="avisoVaciar" hidden>Google abrirá una ventana para pedirte permiso de borrar definitivamente. Solo hace falta aceptarlo la primera vez.</p>
+  <p id="errVaciar" class="error" role="alert"></p>
+  <div class="barra">
+    <button id="btnConfirmarVaciar" type="button">Borrar para siempre</button>
+    <button id="btnCancelarVaciar" type="button" class="sec">Cancelar (Esc)</button>
+  </div>
+  <p class="estadoDialogo" role="status" aria-live="polite"></p>
+</dialog>
+
 <!-- ============ AYUDA ============ -->
 <dialog id="dlgAyuda" aria-labelledby="tituloAyuda">
   <h2 id="tituloAyuda">Atajos de teclado</h2>
@@ -341,6 +354,7 @@ section.caja{max-width:900px;padding:16px}
     <li>R: responder. T: responder a todos. F: reenviar.</li>
     <li>E: archivar. Supr: enviar a la papelera.</li>
     <li>Archivar no borra: saca el correo de Recibidos y lo deja en la carpeta Archivados (menú Ir). Si archivaste o borraste uno sin querer, búscalo en Archivados o en la Papelera y elige «Mover a Recibidos» en el menú Mensaje o con la tecla Aplicaciones. Gmail vacía la papelera a los 30 días.</li>
+    <li>Vaciar la papelera (menú Mensaje, o tecla Aplicaciones dentro de la Papelera): borra para siempre todo lo que hay en ella. La app dice cuántos mensajes son y pide confirmación. La primera vez, Google pide un permiso adicional.</li>
     <li>Espacio: marcar o desmarcar el mensaje. Control+A: marcar todos los de la lista. Escape: quitar todas las marcas.</li>
     <li>Con mensajes marcados, Supr los envía todos a la papelera y E los archiva todos; la app pide confirmación y basta con pulsar Intro.</li>
     <li>U: marcar como leído o no leído. S: destacar o quitar destacado.</li>
@@ -384,6 +398,8 @@ const PERMISOS = [
   "https://www.googleapis.com/auth/contacts",
   "https://www.googleapis.com/auth/contacts.other.readonly"
 ];
+// Borrar para siempre exige acceso completo. No se pide al entrar, solo al vaciar la papelera.
+const PERMISO_BORRAR = "https://mail.google.com/";
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
 const CANTIDADES = [25, 50, 100, 200]; // opciones de Ver > Mostrar correos
 let porPagina = 25;
@@ -479,7 +495,7 @@ function recibirToken(resp){
     return;
   }
   const sinContactos = !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[1]);
-  token = {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000};
+  token = {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000, borrar: google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)};
   try { sessionStorage.setItem("token2", JSON.stringify(token)); } catch(e){}
   if (btnReentrar.isConnected){ seguirEnDialogo(); return; }
   arrancar(sinContactos);
@@ -519,7 +535,7 @@ async function seguirEnDialogo(){
   const b = d.querySelector(".barra button"); if (b) b.focus();
   anunciar("Sesión iniciada. Lo que escribiste sigue aquí.");
 }
-["dlgRedactar", "dlgContacto", "dlgFirma"].forEach(id => $(id).addEventListener("close", () => {
+["dlgRedactar", "dlgContacto", "dlgFirma", "dlgVaciar"].forEach(id => $(id).addEventListener("close", () => {
   if (btnReentrar.isConnected){ btnReentrar.remove(); if (!token) sesionVencida(); }
 }));
 
@@ -554,7 +570,7 @@ function salir(){
 async function api(ruta, opciones = {}){
   if (!token || Date.now() > token.vence)throw new Error(sesionVencida());
   const url = ruta.startsWith("http") ? ruta : GMAIL + ruta;
-  const cab = Object.assign({Authorization: "Bearer " + token.valor}, opciones.headers || {});
+  const cab = Object.assign({Authorization: "Bearer " + (opciones.token || token.valor)}, opciones.headers || {});
   if (opciones.json){ cab["Content-Type"] = "application/json"; opciones.body = JSON.stringify(opciones.json); }
   const r = await fetch(url, {method: opciones.method || "GET", headers: cab, body: opciones.body});
   if (r.status === 401)throw new Error(sesionVencida());
@@ -818,6 +834,7 @@ async function abrirCarpeta(carpeta, enfocar, aviso){
   $("lista").innerHTML = "";
   $("lector").hidden = true; abierto = null;
   $("tituloLista").textContent = carpeta.q ? "Resultados de: " + carpeta.q : carpeta.nombre;
+  $("btnVaciar").hidden = carpeta.id !== "TRASH" || !!carpeta.q;
   marcarCarpeta();
   await cargarPagina(enfocar, aviso);
 }
@@ -1398,6 +1415,78 @@ async function accionMarcados(tipo){
     }
   } catch(e){ if (token) anunciar("No se completó: " + errorTexto(e) + " Pulsa Actualizar para ver el estado real."); }
 }
+
+/* ---------- Vaciar la papelera ---------- */
+let porVaciar = [];   // ids que se le mostraron en la pregunta
+let vaciando = false;
+async function idsPapelera(){
+  const ids = []; let pagina = "";
+  do {
+    const r = await apiPaciente("messages?labelIds=TRASH&includeSpamTrash=true&maxResults=500" + (pagina ? "&pageToken=" + encodeURIComponent(pagina) : ""));
+    (r.messages || []).forEach(m => ids.push(m.id));
+    pagina = r.nextPageToken || "";
+  } while (pagina);
+  return ids;
+}
+async function preguntarVaciar(){
+  if (vaciando){ anunciar("Todavía se está vaciando la papelera."); return; }
+  anunciar("Contando los mensajes de la papelera…");
+  try { porVaciar = await idsPapelera(); }
+  catch(e){ if (token) anunciar(errorTexto(e)); return; }
+  if (!porVaciar.length){ anunciar("La papelera ya está vacía."); return; }
+  $("textoVaciar").textContent = (porVaciar.length === 1 ? "Se borrará para siempre 1 mensaje. No se podrá recuperar." : "Se borrarán para siempre " + porVaciar.length + " mensajes. No se podrán recuperar.");
+  $("avisoVaciar").hidden = !!token.borrar;
+  $("errVaciar").textContent = "";
+  anunciar("");
+  $("dlgVaciar").showModal();
+  $("btnCancelarVaciar").focus(); // para no borrar todo con un Intro de más
+}
+function pedirPermisoBorrar(){
+  return new Promise((ok, mal) => {
+    google.accounts.oauth2.initTokenClient({
+      client_id: idCliente(), scope: PERMISO_BORRAR, login_hint: miCorreo,
+      callback: resp => {
+        if (resp.error || !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)) mal(new Error("No se concedió el permiso para borrar definitivamente."));
+        else ok(resp.access_token);
+      },
+      error_callback: e => mal(new Error(e && e.type === "popup_closed" ? "Se cerró la ventana de Google sin dar el permiso." : "No se pudo abrir la ventana de Google. Permite las ventanas emergentes para esta página."))
+    }).requestAccessToken({prompt: ""});
+  });
+}
+async function vaciarPapelera(){
+  if (vaciando) return;
+  vaciando = true; // el botón no se desactiva, para que NVDA no pierda el foco
+  $("errVaciar").textContent = "";
+  let borrados = 0;
+  try {
+    let permiso = token && token.valor;
+    if (token && !token.borrar){
+      anunciar("Esperando el permiso de Google…");
+      permiso = await pedirPermisoBorrar(); // se pide directamente tras la pulsación; si no, el navegador bloquea la ventana
+      const perfil = await api("profile", {token: permiso});
+      if (perfil.emailAddress.toLowerCase() !== miCorreo.toLowerCase()) throw new Error("Diste el permiso con otra cuenta, " + perfil.emailAddress + ". Elige " + miCorreo + ".");
+    }
+    anunciar("Vaciando la papelera…");
+    // Solo lo que se contó en la pregunta y sigue en la papelera, por si algo se recuperó desde el teléfono.
+    const siguen = new Set(await idsPapelera());
+    const ids = porVaciar.filter(id => siguen.has(id));
+    for (let k = 0; k < ids.length; k += 1000){
+      const parte = ids.slice(k, k + 1000);
+      await api("messages/batchDelete", {method: "POST", json: {ids: parte}, token: permiso});
+      borrados += parte.length;
+    }
+    $("dlgVaciar").close();
+    const aviso = "Papelera vaciada. " + (borrados === 1 ? "Se borró 1 mensaje." : "Se borraron " + borrados + " mensajes.");
+    if (carpetaActual.id === "TRASH" && !carpetaActual.q) await abrirCarpeta(carpetaActual, true, aviso + " ");
+    else anunciar(aviso);
+  } catch(e){
+    const t = (borrados ? "Se borraron " + borrados + " mensajes, pero no se terminó: " : "No se vació la papelera: ") + errorTexto(e);
+    if ($("dlgVaciar").open) $("errVaciar").textContent = t; else if (token) anunciar(t);
+  } finally { vaciando = false; }
+}
+$("btnVaciar").addEventListener("click", preguntarVaciar);
+$("btnConfirmarVaciar").addEventListener("click", vaciarPapelera);
+$("btnCancelarVaciar").addEventListener("click", () => $("dlgVaciar").close());
 
 async function accion(nombre){
   if (!abierto && marcados.size && (nombre === "papelera" || nombre === "archivar" || nombre === "nospam" || nombre === "recibidos")) return accionMarcados(nombre);
@@ -2264,6 +2353,7 @@ const MENUS = [
     {t: "Marcar como leído o no leído", a: "U", f: enCorreo(() => accion("noleido"))},
     {t: "Destacar o quitar destacado", a: "S", f: enCorreo(() => accion("destacar"))},
     {t: "Traducir al español o ver original", a: "I", f: enCorreo(() => traducirMensaje())},
+    {t: "Vaciar la papelera…", f: enCorreo(() => preguntarVaciar())},
     {t: "Descargar todos los adjuntos", f: enCorreo(() => descargarTodo())},
     "-",
     {t: "Marcar o desmarcar mensaje", a: "Espacio", f: enCorreo(() => alternarMarca())},
@@ -2566,6 +2656,7 @@ function opcionesContextoMensaje(){
     {t: "Marcar todos", a: "Ctrl+A", f: () => marcarTodos()},
     ...(n ? [{t: "Quitar todas las marcas", a: "Esc", f: () => desmarcarTodos()}] : []),
     "-",
+    ...(carpetaActual.id === "TRASH" && !carpetaActual.q ? [{t: "Vaciar la papelera…", f: () => preguntarVaciar()}] : []),
     {t: "Mensaje nuevo", a: "N", f: () => abrirRedaccion()}
   ];
 }
