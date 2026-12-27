@@ -123,11 +123,14 @@ section.caja{max-width:900px;padding:16px}
 <!-- ============ PANTALLA DE INICIO ============ -->
 <section id="inicio" class="caja" aria-labelledby="tituloInicio">
   <h2 id="tituloInicio">Iniciar sesión</h2>
-  <p id="msgInicio">Pulsa el botón para entrar con tu cuenta de Google.</p>
-  <button id="btnEntrar" type="button">Entrar con Google</button>
+  <p id="msgInicio">Elige con qué cuenta quieres entrar. Después puedes abrir también la otra y cambiar entre las dos desde el menú Archivo.</p>
+  <div class="barra">
+    <button id="btnEntrar" type="button">Entrar con Google (Gmail)</button>
+    <button id="btnEntrarMs" type="button">Entrar con Microsoft (Hotmail, Outlook)</button>
+  </div>
 
   <h3>ID de cliente de Google</h3>
-  <p>Este código se obtiene una sola vez en Google Cloud (ver la guía más abajo). Si ya está guardado, no hace falta tocarlo.</p>
+  <p>Solo hace falta para Gmail. Este código se obtiene una sola vez en Google Cloud (ver la guía más abajo). Si ya está guardado, no hace falta tocarlo.</p>
   <div class="campo">
     <label for="inpCliente">ID de cliente (termina en .apps.googleusercontent.com)</label>
     <input id="inpCliente" type="text" autocomplete="off" spellcheck="false">
@@ -372,19 +375,20 @@ section.caja{max-width:900px;padding:16px}
   </ul>
   <h3>Contactos</h3>
   <ul>
-    <li>L: abrir la libreta de contactos (Mis contactos de Google). Escape: volver al correo.</li>
+    <li>L: abrir la libreta de contactos de la cuenta que estás usando. Escape: volver al correo.</li>
     <li>En la lista: Intro edita el contacto, E escribe un correo, N agrega uno nuevo, Espacio marca, Supr borra el actual o los marcados.</li>
     <li>Escribe en «Buscar contacto» para filtrar por nombre, correo o teléfono.</li>
   </ul>
   <h3>Al redactar</h3>
   <ul>
     <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo y haz una pausa: la app dice la primera sugerencia, tomada de tus contactos y de las personas a quienes ya escribiste. Intro la agrega; con flecha abajo y arriba eliges otra; Escape cierra las sugerencias. Después puedes escribir otro nombre para agregar más destinatarios.</li>
+    <li>Archivo, Cambiar de cuenta: pasa de Gmail a Hotmail u Outlook y al revés. Las dos sesiones pueden estar abiertas a la vez.</li>
     <li>Archivo, Firma: escribe tus datos de contacto y se agregarán solos al final de tus mensajes. El cursor queda antes de la firma, listo para escribir. En cada mensaje puedes cambiarla o borrarla.</li>
     <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
-    <li>Si la sesión de Google vence mientras escribes, no pierdes el mensaje: aparece ahí mismo el botón «Volver a entrar con Google». Después pulsa otra vez Enviar.</li>
+    <li>Si la sesión vence mientras escribes, no pierdes el mensaje: aparece ahí mismo un botón para volver a entrar. Después pulsa otra vez Enviar.</li>
   </ul>
   <h3>Búsqueda</h3>
-  <p>Acepta la misma sintaxis de Gmail, por ejemplo: de:maria, para:juan, asunto:informe, has:attachment, is:unread, after:2026/12/01.</p>
+  <p>Funciona igual en Gmail, Hotmail y Outlook, por ejemplo: de:maria, para:juan, asunto:informe, has:attachment, is:unread, after:2026/12/01.</p>
   <button type="button" id="btnCerrarAyuda">Cerrar</button>
 </dialog>
 
@@ -410,6 +414,9 @@ const LIMITE_ADJUNTOS = 24 * 1024 * 1024;
 let clienteToken = null;
 let token = null;            // {valor, vence}
 let miCorreo = "";
+// Puede haber una sesión de cada servicio a la vez; token es la que se está usando.
+let sesiones = {google: null, ms: null};
+let cuentaTipo = "google";   // "google" o "ms": la sesión actual o, si venció, la última
 let contactos = [];          // {nombre, correo, clave, peso}: lo que se sugiere al escribir direcciones
 let etiquetas = {};          // id -> nombre visible
 let carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
@@ -434,7 +441,7 @@ function anunciar(texto){
 }
 function errorTexto(err){
   const t = err && err.message ? err.message : String(err);
-  if (/failed to fetch|networkerror|load failed/i.test(t)) return "No hay conexión a internet o no se pudo llegar a Gmail. Revisa tu conexión e inténtalo de nuevo.";
+  if (/failed to fetch|networkerror|load failed/i.test(t)) return "No hay conexión a internet o no se pudo llegar al servidor de correo. Revisa tu conexión e inténtalo de nuevo.";
   if (err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError) return "Error interno de la app. Copia este texto y envíaselo a Claude: " + t;
   return t;
 }
@@ -453,6 +460,28 @@ function traducirErrorGoogle(estado, texto){
   else if (estado >= 500) es = "Gmail tiene un problema temporal. Inténtalo de nuevo en unos minutos.";
   if (!es) es = "Gmail devolvió un error (código " + estado + ").";
   return es + (t && t !== String(estado) ? " (Texto original de Google: " + t + ")" : "");
+}
+
+/* ===================== SESIONES ===================== */
+function servicio(){ return cuentaTipo === "ms" ? {empresa: "Microsoft", correo: "Outlook"} : {empresa: "Google", correo: "Gmail"}; }
+function sesionViva(t){ return !!t && (!!t.refresco || Date.now() < t.vence); }
+function guardarSesiones(){ try { sessionStorage.setItem("sesiones", JSON.stringify({activa: cuentaTipo, google: sesiones.google, ms: sesiones.ms})); } catch(e){} }
+function activarSesion(t){ token = t; cuentaTipo = t.ms ? "ms" : "google"; sesiones[cuentaTipo] = t; guardarSesiones(); }
+function olvidarSesion(){ token = null; sesiones[cuentaTipo] = null; guardarSesiones(); }
+function restaurarInicio(){
+  $("tituloInicio").textContent = "Iniciar sesión"; $("btnEntrar").textContent = "Entrar con Google (Gmail)"; $("btnEntrarMs").hidden = false;
+}
+function usarSesion(tipo){
+  activarSesion(sesiones[tipo]);
+  carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""}; $("buscar").value = "";
+  $("vistaContactos").hidden = true; libreta = []; marcasC.clear();
+  arrancar(false);
+}
+function cambiarCuenta(tipo){
+  if (token && cuentaTipo === tipo){ anunciar("Ya estás en " + servicio().correo + (miCorreo ? ", " + miCorreo : "") + "."); return; }
+  if (sesionViva(sesiones[tipo])) usarSesion(tipo);
+  else if (tipo === "ms") entrarMs();
+  else entrarGoogle();
 }
 
 /* ===================== AUTENTICACIÓN ===================== */
@@ -495,19 +524,24 @@ function recibirToken(resp){
     return;
   }
   const sinContactos = !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[1]);
-  token = {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000, borrar: google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)};
-  try { sessionStorage.setItem("token2", JSON.stringify(token)); } catch(e){}
+  if (cuentaTipo !== "google") carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
+  activarSesion({valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000, borrar: google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)});
   if (btnReentrar.isConnected){ seguirEnDialogo(); return; }
   arrancar(sinContactos);
 }
 
 function entrar(){
-  if ($("btnEntrar").textContent === "Volver al correo" && token && Date.now() < token.vence){
-    $("tituloInicio").textContent = "Iniciar sesión"; $("btnEntrar").textContent = "Entrar con Google";
+  if ($("btnEntrar").textContent === "Volver al correo" && sesionViva(token)){
+    restaurarInicio();
     $("inicio").hidden = true; $("app").hidden = false;
     seleccionar(indiceActual(), true);
     return;
   }
+  restaurarInicio();
+  if (sesionViva(sesiones.google) && token !== sesiones.google){ usarSesion("google"); return; }
+  entrarGoogle();
+}
+function entrarGoogle(){
   if (!clienteToken){ prepararCliente().then(() => clienteToken && clienteToken.requestAccessToken({prompt: ""})).catch(e => anunciar(errorTexto(e))); return; }
   clienteToken.requestAccessToken({prompt: ""});
 }
@@ -517,6 +551,7 @@ function entrar(){
 const btnReentrar = document.createElement("button");
 btnReentrar.type = "button"; btnReentrar.id = "btnReentrar"; btnReentrar.textContent = "Volver a entrar con Google";
 btnReentrar.addEventListener("click", () => {
+  if (cuentaTipo === "ms"){ reentrarMs().catch(e => anunciar(errorTexto(e))); return; }
   const pedir = () => clienteToken && clienteToken.requestAccessToken({prompt: "", login_hint: miCorreo});
   if (clienteToken) pedir(); else prepararCliente().then(pedir).catch(e => anunciar(errorTexto(e)));
 });
@@ -525,7 +560,7 @@ async function seguirEnDialogo(){
   try {
     const perfil = await api("profile");
     if (miCorreo && perfil.emailAddress.toLowerCase() !== miCorreo.toLowerCase()){
-      token = null; try { sessionStorage.removeItem("token2"); } catch(e){}
+      olvidarSesion();
       anunciar("Entraste con otra cuenta, " + perfil.emailAddress + ". Vuelve a entrar con " + miCorreo + ".");
       btnReentrar.focus(); return;
     }
@@ -541,25 +576,29 @@ async function seguirEnDialogo(){
 
 // Devuelve el texto que explica qué hacer.
 function sesionVencida(){
-  token = null;
-  try { sessionStorage.removeItem("token2"); } catch(e){}
+  olvidarSesion();
   const barra = document.querySelector("dialog[open] .barra");
   if (barra){
+    btnReentrar.textContent = "Volver a entrar con " + servicio().empresa;
     barra.prepend(btnReentrar); btnReentrar.focus();
-    return "La sesión de Google venció, pero lo que escribiste sigue aquí. Pulsa Volver a entrar con Google y después inténtalo de nuevo.";
+    return "La sesión de " + servicio().empresa + " venció, pero lo que escribiste sigue aquí. Pulsa Volver a entrar con " + servicio().empresa + " y después inténtalo de nuevo.";
   }
   $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
-  $("msgInicio").textContent = "La sesión de Google venció (dura una hora). Pulsa Entrar con Google para continuar.";
-  $("btnEntrar").focus();
-  anunciar("La sesión venció. Pulsa Entrar con Google para continuar.");
+  restaurarInicio();
+  const empresa = servicio().empresa;
+  $("msgInicio").textContent = "La sesión de " + empresa + " venció (dura " + (cuentaTipo === "ms" ? "un día" : "una hora") + "). Pulsa Entrar con " + empresa + " para continuar.";
+  $(cuentaTipo === "ms" ? "btnEntrarMs" : "btnEntrar").focus();
+  anunciar("La sesión venció. Pulsa Entrar con " + empresa + " para continuar.");
   return "La sesión venció.";
 }
 
 function salir(){
-  if (token && window.google) google.accounts.oauth2.revoke(token.valor, () => {});
-  token = null;
-  try { sessionStorage.removeItem("token2"); } catch(e){}
+  if (token && !token.ms && window.google) google.accounts.oauth2.revoke(token.valor, () => {});
+  olvidarSesion();
   $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
+  const cerrada = servicio().correo, otra = cuentaTipo === "ms" ? "google" : "ms";
+  miCorreo = ""; restaurarInicio();
+  if (sesionViva(sesiones[otra])){ avisoArranque = "Se cerró la sesión de " + cerrada + ". "; usarSesion(otra); return; }
   $("cuenta").textContent = "Sin sesión iniciada";
   $("msgInicio").textContent = "Sesión cerrada.";
   $("btnEntrar").focus();
@@ -568,12 +607,14 @@ function salir(){
 
 /* ===================== API ===================== */
 async function api(ruta, opciones = {}){
+  if (token && token.ms) return apiMs(ruta, opciones);
   if (!token || Date.now() > token.vence)throw new Error(sesionVencida());
+  const sesion = token;
   const url = ruta.startsWith("http") ? ruta : GMAIL + ruta;
   const cab = Object.assign({Authorization: "Bearer " + (opciones.token || token.valor)}, opciones.headers || {});
   if (opciones.json){ cab["Content-Type"] = "application/json"; opciones.body = JSON.stringify(opciones.json); }
   const r = await fetch(url, {method: opciones.method || "GET", headers: cab, body: opciones.body});
-  if (r.status === 401)throw new Error(sesionVencida());
+  if (r.status === 401)throw new Error(token === sesion ? sesionVencida() : "Se cambió de cuenta.");
   if (!r.ok){
     let detalle = r.status + "";
     try { const j = await r.json(); detalle = (j.error && j.error.message) || detalle; } catch(e){}
@@ -593,6 +634,398 @@ async function apiPaciente(ruta){
       await new Promise(ok => setTimeout(ok, 1000 * 2 ** intento));
     }
   }
+}
+
+/* ===================== MICROSOFT (HOTMAIL Y OUTLOOK) ===================== */
+// La app entera habla con api() usando las rutas y la forma de los datos de Gmail. Con una cuenta de Microsoft,
+// apiMs() traduce esas mismas rutas a Microsoft Graph y devuelve los datos con la forma de Gmail.
+const ID_CLIENTE_MS = "9d252e41-d1f1-4a90-9949-8138b3f0fd4a";
+const PERMISOS_MS = "offline_access User.Read Mail.ReadWrite Mail.Send Contacts.ReadWrite";
+const LOGIN_MS = "https://login.microsoftonline.com/common/oauth2/v2.0/";
+const GRAPH = "https://graph.microsoft.com/v1.0/";
+const esperar = ms => new Promise(ok => setTimeout(ok, ms));
+
+/* ---------- Entrar ---------- */
+function direccionRetorno(){ return location.origin + location.pathname.replace(/index\.html$/, ""); }
+function azar(){ return bytesAB64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+async function direccionEntradaMs(estado, verificador, correo){
+  const huella = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verificador)));
+  const p = new URLSearchParams({client_id: ID_CLIENTE_MS, response_type: "code", redirect_uri: direccionRetorno(), response_mode: "fragment",
+    scope: PERMISOS_MS, state: estado, code_challenge: bytesAB64(huella).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), code_challenge_method: "S256"});
+  if (correo) p.set("login_hint", correo); else p.set("prompt", "select_account");
+  return LOGIN_MS + "authorize?" + p;
+}
+// Lo normal: ir a la página de Microsoft en esta misma ventana y volver, sin ventanas emergentes.
+async function entrarMs(){
+  if (location.protocol === "file:"){ anunciar("Para iniciar sesión, la app debe abrirse desde su dirección web."); return; }
+  if (sesionViva(sesiones.ms) && token !== sesiones.ms){ usarSesion("ms"); return; }
+  anunciar("Abriendo la página de Microsoft…");
+  const estado = "p." + azar(), verificador = azar();
+  try {
+    sessionStorage.setItem("entradaMs", JSON.stringify({estado, verificador}));
+    location.assign(await direccionEntradaMs(estado, verificador));
+  } catch(e){ anunciar("No se pudo abrir el inicio de sesión de Microsoft. " + errorTexto(e)); }
+}
+// Con un mensaje a medio escribir no se puede salir de la página: se usa una ventana aparte.
+let reentradaMs = null;
+const canalMs = "BroadcastChannel" in window ? new BroadcastChannel("accesiblemail-ms") : null;
+if (canalMs) canalMs.onmessage = ev => {
+  if (!reentradaMs || !ev.data || !ev.data.respuesta) return;
+  const p = new URLSearchParams(ev.data.respuesta);
+  if (p.get("state") !== reentradaMs.estado) return;
+  const e = reentradaMs; reentradaMs = null;
+  recibirMs(p, e).catch(err => anunciar(errorTexto(err)));
+};
+async function reentrarMs(){
+  const v = window.open("about:blank", "_blank", "width=520,height=680"); // antes de cualquier espera; si no, el navegador la bloquea
+  if (!v){ anunciar("El navegador bloqueó la ventana de Microsoft. Permite las ventanas emergentes para esta página."); return; }
+  reentradaMs = {estado: "v." + azar(), verificador: azar()};
+  v.location.href = await direccionEntradaMs(reentradaMs.estado, reentradaMs.verificador, miCorreo);
+}
+async function pedirTokenMs(datos){
+  const r = await fetch(LOGIN_MS + "token", {method: "POST", body: new URLSearchParams(Object.assign({client_id: ID_CLIENTE_MS, scope: PERMISOS_MS}, datos))});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok){ const e = new Error("Microsoft no completó el inicio de sesión." + (j.error_description ? " (Texto original de Microsoft: " + j.error_description.split(/\r?\n/)[0] + ")" : "")); e.rechazado = r.status < 500; throw e; }
+  return j;
+}
+function ponerTokenMs(t, j){
+  t.valor = j.access_token; t.vence = Date.now() + (j.expires_in - 60) * 1000;
+  if (j.refresh_token) t.refresco = j.refresh_token;
+  if (j.scope) t.permisos = j.scope;
+  return t;
+}
+async function recibirMs(p, entrada){
+  if (p.get("error")){
+    if (p.get("error") === "access_denied") throw new Error("No se completó el inicio de sesión: se canceló o no se aceptaron los permisos de Microsoft.");
+    throw new Error("Microsoft rechazó el inicio de sesión. (Texto original de Microsoft: " + (p.get("error_description") || p.get("error")) + ")");
+  }
+  if (!entrada || p.get("state") !== entrada.estado) throw new Error("No se pudo comprobar el inicio de sesión. Vuelve a pulsar Entrar con Microsoft.");
+  const j = await pedirTokenMs({grant_type: "authorization_code", code: p.get("code"), redirect_uri: direccionRetorno(), code_verifier: entrada.verificador});
+  if (!/mail\.readwrite/i.test(j.scope || "")) throw new Error("Falta el permiso de correo. Vuelve a entrar con Microsoft y acepta los permisos.");
+  activarSesion(ponerTokenMs({ms: true, borrar: true}, j));
+  if (btnReentrar.isConnected){ seguirEnDialogo(); return; }
+  arrancar(!/contacts\.readwrite/i.test(j.scope || ""));
+}
+// La sesión de Microsoft se renueva sola durante 24 horas.
+let renovacionMs = null;
+function renovarMs(t){
+  if (!renovacionMs) renovacionMs = pedirTokenMs({grant_type: "refresh_token", refresh_token: t.refresco})
+    .then(j => { ponerTokenMs(t, j); guardarSesiones(); }).finally(() => { renovacionMs = null; });
+  return renovacionMs;
+}
+
+/* ---------- Pedidos ---------- */
+// Outlook atiende como máximo cuatro pedidos a la vez por buzón.
+let enVuelo = 0; const enEspera = [];
+async function turnoMs(f){
+  if (enVuelo >= 4) await new Promise(ok => enEspera.push(ok)); else enVuelo++;
+  try { return await f(); }
+  finally { const s = enEspera.shift(); if (s) s(); else enVuelo--; }
+}
+function errorMs(estado, codigo, texto){
+  const c = codigo || "", t = c + " " + (texto || "");
+  let es;
+  if (/InvalidRecipients|recipient/i.test(t)) es = "Outlook no aceptó una de las direcciones de destinatario. Revisa que estén bien escritas.";
+  else if (/SubmissionBlocked|SubmissionQuota|SendQuota|OutboundSpam|suspend/i.test(t)) es = "Microsoft bloqueó por ahora los envíos de esta cuenta. Entra a outlook.live.com, envía un mensaje desde ahí y completa la verificación que te pida.";
+  else if (/MailboxNotEnabled|MailboxNotSupported|InactiveMailbox|MailboxNotFound/i.test(t)) es = "Esta cuenta de Microsoft no tiene un buzón de Hotmail u Outlook. Entra con otra cuenta.";
+  else if (estado === 429 || /throttl|TooManyRequests|ConcurrencyExceeded/i.test(t)) es = "Outlook recibió demasiadas solicitudes seguidas. Espera un minuto e inténtalo de nuevo.";
+  else if (estado === 413 || /SizeExceeded|too large/i.test(t)) es = "El mensaje es demasiado grande. Quita algún adjunto.";
+  else if (/QuotaExceeded/i.test(t)) es = "El buzón de Outlook está lleno.";
+  else if (estado === 403) es = "Falta un permiso de Microsoft. Cierra la sesión, vuelve a entrar con Microsoft y acepta los permisos.";
+  else if (estado === 404) es = "Outlook no encontró el mensaje o la carpeta; puede que se haya movido o borrado.";
+  else if (estado >= 500) es = "Outlook tiene un problema temporal. Inténtalo de nuevo en unos minutos.";
+  else es = "Outlook devolvió un error (código " + estado + ").";
+  const e = new Error(es + (texto ? " (Texto original de Microsoft: " + texto + ")" : ""));
+  e.estado = estado; return e;
+}
+async function graph(ruta, o = {}){
+  const t = token;
+  const url = ruta.startsWith("https://") ? ruta : GRAPH + ruta;
+  if (!url.startsWith(GRAPH)) throw new Error("Dirección inesperada de Microsoft.");
+  let renovado = false;
+  for (let intento = 0; ; intento++){
+    if (!t || t !== token) throw new Error("Se cambió de cuenta.");
+    if (Date.now() > t.vence){
+      try { await renovarMs(t); }
+      catch(e){ if (e.rechazado && t === token) throw new Error(sesionVencida()); throw e; }
+    }
+    const cab = Object.assign({Authorization: "Bearer " + t.valor}, o.json ? {"Content-Type": "application/json"} : {});
+    const r = await turnoMs(() => fetch(url, {method: o.method || "GET", headers: cab, body: o.json ? JSON.stringify(o.json) : undefined}));
+    if (r.status === 401){
+      if (!renovado && t.refresco){ renovado = true; t.vence = 0; continue; }
+      if (t === token) throw new Error(sesionVencida());
+      throw new Error("Se cambió de cuenta.");
+    }
+    const leer = !o.method || o.method === "GET";
+    if ((r.status === 429 || (leer && (r.status === 503 || r.status === 504))) && intento < 4){
+      await esperar(Math.min(30, Number(r.headers.get("Retry-After")) || 2 ** intento) * 1000); continue;
+    }
+    if (!r.ok){
+      let j = {}; try { j = (await r.json()).error || {}; } catch(e){}
+      throw errorMs(r.status, j.code, j.message);
+    }
+    if (o.bytes) return new Uint8Array(await r.arrayBuffer());
+    const cuerpo = await r.text();
+    return cuerpo ? JSON.parse(cuerpo) : null;
+  }
+}
+// Varios pedidos en uno, de 20 en 20. Devuelve las respuestas en el mismo orden.
+async function loteMs(pedidos){
+  const res = new Array(pedidos.length);
+  let faltan = pedidos.map((p, i) => i);
+  for (let intento = 0; faltan.length; intento++){
+    const repetir = [];
+    for (let k = 0; k < faltan.length; k += 20){
+      const parte = faltan.slice(k, k + 20);
+      const r = await graph("$batch", {method: "POST", json: {requests: parte.map(i => {
+        const p = pedidos[i], q = {id: String(i), method: p.method || "GET", url: "/" + p.url};
+        if (p.json){ q.body = p.json; q.headers = {"Content-Type": "application/json"}; }
+        return q;
+      })}});
+      r.responses.forEach(x => { res[Number(x.id)] = x; if ((x.status === 429 || x.status === 503) && intento < 5) repetir.push(Number(x.id)); });
+    }
+    faltan = repetir.sort((a, b) => a - b);
+    if (faltan.length) await esperar(1000 * 2 ** Math.min(intento, 3));
+  }
+  return res;
+}
+async function cambiosMs(pedidos){
+  const res = await loteMs(pedidos);
+  const mal = res.find(x => x.status >= 400);
+  if (mal){ const e = (mal.body && mal.body.error) || {}; throw errorMs(mal.status, e.code, e.message); }
+  return res;
+}
+
+/* ---------- Carpetas ---------- */
+const CARPETAS_MS = {INBOX: "inbox", SENT: "sentitems", DRAFT: "drafts", ARCHIVO: "archive", SPAM: "junkemail", TRASH: "deleteditems"};
+const OCULTAS_MS = ["outbox", "conversationhistory", "clutter", "syncissues", "scheduled"];
+let carpetasMs = null; // promesa de {porId: Map(id de Outlook -> etiqueta), sinLeer, propias}
+function leerCarpetasMs(renovar){
+  if (!carpetasMs || renovar){
+    const p = carpetasMs = pedirCarpetasMs();
+    p.catch(() => { if (carpetasMs === p) carpetasMs = null; });
+  }
+  return carpetasMs;
+}
+async function pedirCarpetasMs(){
+  const claves = Object.keys(CARPETAS_MS), campos = "?$select=id,displayName,unreadItemCount,childFolderCount";
+  const [fijas, primeras] = await Promise.all([
+    loteMs(claves.map(k => CARPETAS_MS[k]).concat(OCULTAS_MS).map(n => ({url: "me/mailFolders/" + n + campos}))),
+    graph("me/mailFolders" + campos + "&$top=200")
+  ]);
+  const porId = new Map(), ocultas = new Set(); let sinLeer = 0;
+  fijas.forEach((r, i) => {
+    if (r.status !== 200) return; // no todas las cuentas tienen todas las carpetas
+    if (i < claves.length) porId.set(r.body.id, claves[i]); else ocultas.add(r.body.id);
+    if (i === 0) sinLeer = r.body.unreadItemCount;
+  });
+  const propias = [];
+  let nivel = primeras.value.map(f => ({f, padre: ""}));
+  while (nivel.length){
+    const conHijas = [];
+    nivel.forEach(({f, padre}) => {
+      if (ocultas.has(f.id)) return;
+      const e = porId.get(f.id), nombre = padre + f.displayName;
+      if (!e){ propias.push({id: f.id, name: nombre, type: "user"}); porId.set(f.id, f.id); }
+      if (f.childFolderCount && e !== "TRASH") conHijas.push({id: f.id, padre: e === "INBOX" ? "" : nombre + " / "});
+    });
+    const r = await loteMs(conHijas.map(c => ({url: "me/mailFolders/" + encodeURIComponent(c.id) + "/childFolders" + campos + "&$top=200"})));
+    nivel = r.flatMap((x, i) => x.status === 200 ? x.body.value.map(f => ({f, padre: conHijas[i].padre})) : []);
+  }
+  return {porId, sinLeer, propias};
+}
+
+/* ---------- De Outlook a la forma de Gmail ---------- */
+const CAMPOS_MS = "id,conversationId,subject,from,toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,flag,hasAttachments,bodyPreview,parentFolderId";
+let cacheMs = new Map();  // id -> datos de lista ya recibidos, para no pedirlos otra vez
+let mudanzas = new Map(); // al mover un mensaje, Outlook le cambia el id: aquí se anota el nuevo
+function idMs(id){ while (mudanzas.has(id)) id = mudanzas.get(id); return encodeURIComponent(id); }
+function direccionMs(x){
+  const a = (x && x.emailAddress) || {}; const c = a.address || "";
+  if (!a.name || a.name === c) return c;
+  return '"' + a.name.replace(/"/g, "") + '" <' + c + ">";
+}
+function convertirMs(m, porId){
+  const lista = l => (l || []).map(direccionMs).join(", ");
+  const etiquetas = [porId.get(m.parentFolderId) || m.parentFolderId];
+  if (!m.isRead) etiquetas.push("UNREAD");
+  if (m.flag && m.flag.flagStatus === "flagged") etiquetas.push("STARRED");
+  const cab = [["From", direccionMs(m.from)], ["To", lista(m.toRecipients)], ["Cc", lista(m.ccRecipients)], ["Bcc", lista(m.bccRecipients)], ["Subject", m.subject || ""]];
+  if (m.replyTo && lista(m.replyTo) !== direccionMs(m.from)) cab.push(["Reply-To", lista(m.replyTo)]);
+  return {id: m.id, threadId: m.conversationId || m.id, labelIds: etiquetas, internalDate: String(Date.parse(m.receivedDateTime)),
+    snippet: (m.bodyPreview || "").slice(0, 200).replace(/&/g, "&amp;"),
+    payload: {mimeType: m.hasAttachments ? "multipart/mixed" : "text/plain", headers: cab.filter(x => x[1]).map(([name, value]) => ({name, value}))}};
+}
+async function mensajeCompletoMs(id){
+  const [m, c] = await Promise.all([
+    graph("me/messages/" + idMs(id) + "?$select=" + CAMPOS_MS + ",replyTo,body&$expand=attachments($select=id,name,contentType,size,isInline)"), leerCarpetasMs()]);
+  const r = convertirMs(m, c.porId); r.id = id;
+  const partes = [{mimeType: m.body && m.body.contentType === "text" ? "text/plain" : "text/html", body: {data: textoAB64Url((m.body && m.body.content) || "")}}];
+  (m.attachments || []).forEach(a => {
+    const correo = /itemAttachment/i.test(a["@odata.type"] || "");
+    partes.push({mimeType: correo ? "message/rfc822" : a.contentType || "", filename: (a.name || "adjunto") + (correo ? ".eml" : ""), body: {attachmentId: a.id, size: a.size}});
+  });
+  r.payload.mimeType = "multipart/mixed"; r.payload.parts = partes;
+  return r;
+}
+
+/* ---------- Búsqueda: de la sintaxis de Gmail a la de Outlook ---------- */
+function busquedaMs(q){
+  const campos = {de: "from", from: "from", para: "to", to: "to", asunto: "subject", subject: "subject", cc: "cc", cco: "bcc", bcc: "bcc"};
+  const palabras = []; let filtro = "", cumple = null;
+  const re = /(-?)(?:([a-zñáéíóú]+):)?("[^"]*"?|\S+)/gi; let x;
+  while ((x = re.exec(q))){
+    const no = x[1] ? "NOT " : "", clave = (x[2] || "").toLowerCase(), v = x[3].replace(/[\\"]/g, "").trim();
+    if (!v) continue;
+    const valor = /\s/.test(v) ? '\\"' + v + '\\"' : v;
+    if (campos[clave]) palabras.push(no + campos[clave] + ":" + valor);
+    else if (["has", "tiene"].includes(clave)) palabras.push(no + "hasAttachments:true");
+    else if (["after", "before", "desde", "hasta", "antes", "despues", "después"].includes(clave))
+      palabras.push("received" + (["after", "desde", "despues", "después"].includes(clave) ? ">=" : "<") + v.replace(/\//g, "-"));
+    else if (["is", "es"].includes(clave) && /^(unread|no-?le[ií]do)$/i.test(v)){ filtro = "isRead eq false"; cumple = m => !m.isRead; }
+    else if (["is", "es"].includes(clave) && /^(read|le[ií]do)$/i.test(v)){ filtro = "isRead eq true"; cumple = m => m.isRead; }
+    else if (["is", "es"].includes(clave) && /^(starred|destacado)$/i.test(v)){ filtro = "flag/flagStatus eq 'flagged'"; cumple = m => m.flag && m.flag.flagStatus === "flagged"; }
+    else palabras.push(no + valor);
+  }
+  return {texto: palabras.join(" "), filtro, cumple};
+}
+
+async function listaMs(p){
+  const {porId} = await leerCarpetasMs();
+  const e = p.get("labelIds") || (p.get("q") === BUSCAR_ARCHIVADOS ? "ARCHIVO" : "");
+  const q = e ? "" : p.get("q") || "";
+  const b = q ? busquedaMs(q) : null;
+  let url = p.get("pageToken");
+  if (!url){
+    const comun = "?$top=" + p.get("maxResults") + "&$select=" + CAMPOS_MS;
+    const orden = "&$orderby=" + encodeURIComponent("receivedDateTime desc");
+    const filtrar = f => "&$filter=" + encodeURIComponent("receivedDateTime ge 1900-01-01T00:00:00Z and " + f);
+    if (b && b.texto) url = "me/messages" + comun + "&$search=" + encodeURIComponent('"' + b.texto + '"');
+    else if (b) url = "me/messages" + comun + filtrar(b.filtro || "isDraft eq false") + orden;
+    else if (e === "STARRED") url = "me/messages" + comun + filtrar("flag/flagStatus eq 'flagged'") + orden;
+    else if (e) url = "me/mailFolders/" + (CARPETAS_MS[e] || encodeURIComponent(e)) + "/messages" + comun + orden;
+    else url = "me/messages" + comun + orden;
+  }
+  const messages = [];
+  let r;
+  // Al ver todo o buscar, como en Gmail, se dejan fuera spam y papelera. Si una página queda vacía, se pasa a la siguiente.
+  for (let n = 0; n < 8; n++){
+    r = await graph(url);
+    r.value.forEach(m => {
+      const f = porId.get(m.parentFolderId);
+      if ((!e || e === "STARRED") && (f === "SPAM" || f === "TRASH")) return;
+      if (b && b.cumple && !b.cumple(m)) return;
+      const c = convertirMs(m, porId); cacheMs.set(c.id, c); messages.push(c);
+    });
+    url = r["@odata.nextLink"];
+    if (messages.length || !url) break;
+  }
+  return {messages, nextPageToken: url || null};
+}
+
+/* ---------- Cambios ---------- */
+async function moverMs(ids, destino){
+  const res = await loteMs(ids.map(id => ({method: "POST", url: "me/messages/" + idMs(id) + "/move", json: {destinationId: destino}})));
+  let mal = null;
+  res.forEach((x, i) => {
+    if (x.status >= 400) mal = mal || x;
+    else if (x.body && x.body.id){
+      let actual = ids[i]; while (mudanzas.has(actual)) actual = mudanzas.get(actual);
+      if (x.body.id !== actual) mudanzas.set(actual, x.body.id);
+    }
+  });
+  if (mal){ const e = (mal.body && mal.body.error) || {}; throw errorMs(mal.status, e.code, e.message); }
+}
+async function modificarMs(ids, agregar, quitar){
+  const cambios = {};
+  if (agregar.includes("UNREAD")) cambios.isRead = false; else if (quitar.includes("UNREAD")) cambios.isRead = true;
+  if (agregar.includes("STARRED")) cambios.flag = {flagStatus: "flagged"}; else if (quitar.includes("STARRED")) cambios.flag = {flagStatus: "notFlagged"};
+  if (Object.keys(cambios).length) await cambiosMs(ids.map(id => ({method: "PATCH", url: "me/messages/" + idMs(id), json: cambios})));
+  if (agregar.includes("INBOX")) await moverMs(ids, "inbox");
+  else if (quitar.includes("INBOX")) await moverMs(ids, "archive");
+}
+
+/* ---------- Enviar ---------- */
+const GRANDE_MS = 2.5 * 1024 * 1024; // más que esto no cabe en un solo pedido
+async function enviarMs(c){
+  const lista = l => l.map(d => ({emailAddress: d.nombre ? {name: d.nombre, address: d.correo} : {address: d.correo}}));
+  const mensaje = {subject: c.asunto, body: {contentType: "Text", content: c.cuerpo},
+    toRecipients: lista(c.para), ccRecipients: lista(c.cc), bccRecipients: lista(c.cco)};
+  const adjunto = a => ({"@odata.type": "#microsoft.graph.fileAttachment", name: a.nombre, contentType: a.tipo || "application/octet-stream", contentBytes: bytesAB64(a.bytes)});
+  const total = c.adjuntos.reduce((s, a) => s + a.bytes.length, 0);
+  if (!c.responderA && total <= GRANDE_MS){
+    await graph("me/sendMail", {method: "POST", json: {message: Object.assign(mensaje, {attachments: c.adjuntos.map(adjunto)}), saveToSentItems: true}});
+    return;
+  }
+  // Las respuestas nacen del mensaje original para quedar en la misma conversación; los adjuntos grandes se suben por partes.
+  const b = c.responderA ? await graph("me/messages/" + idMs(c.responderA) + "/createReply", {method: "POST", json: {}}) : await graph("me/messages", {method: "POST", json: mensaje});
+  const ruta = "me/messages/" + encodeURIComponent(b.id);
+  try {
+    if (c.responderA) await graph(ruta, {method: "PATCH", json: mensaje});
+    for (const a of c.adjuntos){
+      if (a.bytes.length <= GRANDE_MS){ await graph(ruta + "/attachments", {method: "POST", json: adjunto(a)}); continue; }
+      const s = await graph(ruta + "/attachments/createUploadSession", {method: "POST", json: {AttachmentItem: {attachmentType: "file", name: a.nombre, size: a.bytes.length, contentType: a.tipo || "application/octet-stream"}}});
+      const trozo = 10 * 327680;
+      for (let k = 0; k < a.bytes.length; k += trozo){
+        const parte = a.bytes.subarray(k, k + trozo);
+        const r = await fetch(s.uploadUrl, {method: "PUT", headers: {"Content-Type": "application/octet-stream", "Content-Range": "bytes " + k + "-" + (k + parte.length - 1) + "/" + a.bytes.length}, body: parte});
+        if (!r.ok) throw errorMs(r.status, "", "no se pudo subir " + a.nombre);
+      }
+    }
+    await graph(ruta + "/send", {method: "POST"});
+  } catch(e){
+    if (token) graph(ruta, {method: "DELETE"}).catch(() => {}); // no dejar un borrador a medias
+    throw e;
+  }
+}
+
+/* ---------- Contactos ---------- */
+const CAMPOS_CONTACTO_MS = "id,displayName,givenName,surname,emailAddresses,mobilePhone,homePhones,businessPhones";
+function contactoDeMs(c){
+  const tel = [];
+  if (c.mobilePhone) tel.push({value: c.mobilePhone, type: "mobile"});
+  (c.homePhones || []).forEach(v => tel.push({value: v, type: "home"}));
+  (c.businessPhones || []).forEach(v => tel.push({value: v, type: "work"}));
+  return {resourceName: c.id, names: [{displayName: c.displayName || [c.givenName, c.surname].filter(Boolean).join(" "), givenName: c.givenName || "", familyName: c.surname || ""}],
+    emailAddresses: (c.emailAddresses || []).filter(e => e.address).map(e => ({value: e.address})), phoneNumbers: tel};
+}
+function contactoAMs(p){
+  const n = p.names[0], nombre = [n.givenName, n.familyName].filter(Boolean).join(" ") || p.emailAddresses[0].value;
+  const tel = t => p.phoneNumbers.filter(x => (x.type || "mobile") === t).map(x => x.value);
+  return {givenName: n.givenName, surname: n.familyName, displayName: nombre, emailAddresses: p.emailAddresses.map(e => ({address: e.value, name: nombre})),
+    mobilePhone: tel("mobile")[0] || null, homePhones: tel("home"), businessPhones: tel("work")};
+}
+async function contactosMs(ruta, o){
+  const r = ruta.split("?")[0], id = r.split(":")[0];
+  if (r === "people/me/connections"){
+    const connections = [];
+    for (let url = "me/contacts?$top=500&$select=" + CAMPOS_CONTACTO_MS; url;){ const x = await graph(url); x.value.forEach(c => connections.push(contactoDeMs(c))); url = x["@odata.nextLink"]; }
+    return {connections};
+  }
+  if (r === "people:createContact") return contactoDeMs(await graph("me/contacts", {method: "POST", json: contactoAMs(o.json)}));
+  if (r === "people:batchDeleteContacts") return cambiosMs(o.json.resourceNames.map(x => ({method: "DELETE", url: "me/contacts/" + encodeURIComponent(x)})));
+  if (r.endsWith(":updateContact")) return contactoDeMs(await graph("me/contacts/" + encodeURIComponent(id), {method: "PATCH", json: contactoAMs(o.json)}));
+  if (r.endsWith(":deleteContact")) return graph("me/contacts/" + encodeURIComponent(id), {method: "DELETE"});
+  return {}; // otherContacts no existe en Outlook
+}
+
+/* ---------- Las rutas de Gmail que usa la app ---------- */
+async function apiMs(ruta, o){
+  if (ruta.startsWith("https://people.googleapis.com/v1/")) return contactosMs(ruta.slice(33), o);
+  const [camino, consulta] = [ruta.split("?")[0], ruta.slice(ruta.indexOf("?") + 1)];
+  const [a, b, c, d] = camino.split("/");
+  if (a === "profile"){ const y = await graph("me?$select=mail,userPrincipalName"); return {emailAddress: y.mail || y.userPrincipalName}; }
+  if (a === "labels"){ const x = await leerCarpetasMs(!b); return b ? {messagesUnread: x.sinLeer} : {labels: x.propias}; }
+  if (a !== "messages") return {};
+  if (!b) return listaMs(new URLSearchParams(consulta));
+  if (b === "batchModify") return modificarMs(o.json.ids, o.json.addLabelIds, o.json.removeLabelIds);
+  if (b === "batchTrash") return moverMs(o.json.ids, "deleteditems");
+  if (b === "batchDelete") return cambiosMs(o.json.ids.map(id => ({method: "DELETE", url: "me/messages/" + idMs(id)})));
+  if (c === "modify") return modificarMs([b], o.json.addLabelIds, o.json.removeLabelIds);
+  if (c === "untrash") return null; // al volver a Recibidos se mueve en un solo paso
+  if (c === "attachments") return {data: bytesAB64(await graph("me/messages/" + idMs(b) + "/attachments/" + encodeURIComponent(d) + "/$value", {bytes: true}))};
+  if (/format=metadata/.test(consulta)) return cacheMs.get(b) || convertirMs(await graph("me/messages/" + idMs(b) + "?$select=" + CAMPOS_MS), (await leerCarpetasMs()).porId);
+  return mensajeCompletoMs(b);
 }
 
 /* ===================== UTILIDADES DE TEXTO Y BYTES ===================== */
@@ -666,24 +1099,31 @@ function formatearDireccion(d){
 function correoValido(c){ return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(c); }
 
 /* ===================== ARRANQUE ===================== */
+let avisoArranque = "";
 async function arrancar(sinContactos){
+  const sesion = token, aviso = avisoArranque; avisoArranque = "";
+  miCorreo = token.correo || ""; carpetasMs = null; cacheMs = new Map(); mudanzas = new Map();
+  $("btnFirmaGmail").hidden = !!token.ms;
+  $("vistaContactos").hidden = true;
   $("inicio").hidden = true; $("app").hidden = false; $("barraPrincipal").hidden = false;
-  anunciar("Conectando con Gmail…");
+  anunciar(aviso + "Conectando con " + servicio().correo + "…");
   deGoogle = new Map(); aprendidos = new Map(); contactos = []; fallaContactos = "";
   try {
     // Cuenta, carpetas y mensajes se piden a la vez para que la lista aparezca antes.
     await Promise.all([
       api("profile").then(perfil => {
-        miCorreo = perfil.emailAddress;
-        $("cuenta").textContent = "Cuenta: " + miCorreo;
+        if (token !== sesion) return;
+        miCorreo = token.correo = perfil.emailAddress; guardarSesiones();
+        $("cuenta").textContent = "Cuenta de " + servicio().correo + ": " + miCorreo;
       }),
       cargarCarpetas(),
-      abrirCarpeta(carpetaActual, true)
+      abrirCarpeta(carpetaActual, true, aviso + (token.ms || sesiones.ms ? servicio().correo + ". " : ""))
     ]);
+    if (token !== sesion) return;
     if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; al escribir direcciones solo se sugerirán las de tus correos.");
     else await cargarContactos();
-    aprenderDeEnviados();
-  } catch(e){ if (token) anunciar(errorTexto(e)); }
+    if (token === sesion) aprenderDeEnviados();
+  } catch(e){ if (token && token === sesion) anunciar(errorTexto(e)); }
 }
 
 /* ===================== CARPETAS ===================== */
@@ -696,14 +1136,16 @@ const NO_ARCHIVADO = ["INBOX", "SENT", "DRAFT", "SPAM", "TRASH"];
 const BUSCAR_ARCHIVADOS = "-in:inbox -in:sent -in:drafts -in:chats";
 function archivado(m){ return !(m.labelIds || []).some(l => NO_ARCHIVADO.includes(l)); }
 async function cargarCarpetas(){
+  const sesion = token;
   const [r, inbox] = await Promise.all([api("labels"), api("labels/INBOX").catch(() => null)]);
+  if (token !== sesion) return;
   const ul = $("carpetas"); ul.innerHTML = "";
   etiquetas = {};
   SISTEMA.forEach(([id, n]) => etiquetas[id] = n);
   const propias = (r.labels || []).filter(l => l.type === "user").sort((a, b) => a.name.localeCompare(b.name, "es"));
   propias.forEach(l => etiquetas[l.id] = l.name);
   const noLeidos = (inbox && inbox.messagesUnread) || 0;
-  const todas = SISTEMA.concat(propias.map(l => [l.id, l.name]));
+  const todas = SISTEMA.filter(([id]) => !(token.ms && id === "IMPORTANT")).concat(propias.map(l => [l.id, l.name]));
   for (const [id, nombre] of todas){
     const li = document.createElement("li");
     const b = document.createElement("button");
@@ -749,6 +1191,7 @@ function mensajesVisibles(msgs){
   const normales = msgs.filter(m => !(m.labelIds || []).some(l => l === "SPAM" || l === "TRASH" || l === "DRAFT"));
   return normales.length ? normales : msgs;
 }
+function carpetaPropiaMs(c){ return !!(token && token.ms && c) && !SISTEMA.some(([id]) => id === c); }
 function repintarLista(){
   mensajes = hilos.flatMap(filasDeHilo);
   const visibles = new Set(mensajes.map(m => m.id));
@@ -766,7 +1209,7 @@ function depurarLista(borrados){
   const c = carpetaActual.q ? "" : carpetaActual.id;
   const tiene = m => (m.labelIds || []).includes(c);
   hilos.forEach(h => { h.msgs = h.msgs.filter(m => !fuera.has(m.id) && ((c !== "SPAM" && c !== "TRASH") || tiene(m))); });
-  hilos = hilos.filter(h => h.msgs.length && (c !== "INBOX" || h.msgs.some(tiene)) && (c !== "ARCHIVO" || h.msgs.some(archivado)));
+  hilos = hilos.filter(h => h.msgs.length && (c !== "INBOX" || h.msgs.some(tiene)) && (c !== "ARCHIVO" || h.msgs.some(archivado)) && (!carpetaPropiaMs(c) || h.msgs.some(tiene)));
   if (hilos.reduce((s, h) => s + h.msgs.length, 0) === antes) return false;
   repintarLista();
   return true;
@@ -825,7 +1268,7 @@ function alternarAgrupar(){
   anunciar(aviso + (token ? " Se aplicará cuando actualices o abras una carpeta." : ""));
 }
 function unidades(n){ return listaAgrupada ? (n === 1 ? "1 conversación" : n + " conversaciones") : cantidad(n); }
-function ponerTextoMas(){ $("btnMas").textContent = "Cargar " + porPagina + (listaAgrupada ? " conversaciones más" : " mensajes más"); }
+function ponerTextoMas(){ $("btnMas").textContent = "Cargar " + porPagina + (listaAgrupada && !(token && token.ms) ? " conversaciones más" : " mensajes más"); }
 
 /* ===================== LISTA DE MENSAJES ===================== */
 async function abrirCarpeta(carpeta, enfocar, aviso){
@@ -839,6 +1282,21 @@ async function abrirCarpeta(carpeta, enfocar, aviso){
   await cargarPagina(enfocar, aviso);
 }
 
+// Outlook entrega de una vez los datos de toda la página, pero sueltos: aquí se agrupan por conversación los de esta carpeta.
+function agregarMs(nuevos, enfocar){
+  const cargados = new Set(hilos.flatMap(h => h.msgs.map(m => m.id))), elegido = mensajeSeleccionado();
+  let primero = null;
+  nuevos.filter(m => !cargados.has(m.id)).forEach(m => {
+    const h = listaAgrupada && hilos.find(x => x.id === m.threadId);
+    if (h){ h.msgs.push(m); h.msgs.sort((a, b) => a.internalDate - b.internalDate); }
+    else { const n = {id: listaAgrupada ? m.threadId : m.id, msgs: [m], expandido: false}; hilos.push(n); primero = primero || n; }
+  });
+  repintarLista();
+  aprenderDeLista(nuevos);
+  if (!enfocar || !mensajes.length) return;
+  const i = primero ? mensajes.indexOf(filasDeHilo(primero)[0]) : elegido ? indiceDeMensaje(idsDeFila(elegido)[0]) : 0;
+  seleccionar(i, true);
+}
 let cargaEnCurso = 0; // cambia al abrir otra carpeta, para descartar respuestas atrasadas
 let cargandoPagina = false;
 function cargarMas(){
@@ -856,10 +1314,12 @@ async function cargarPagina(enfocar, aviso = ""){
     else if (carpetaActual.id) p.set("labelIds", carpetaActual.id);
     if (carpetaActual.id === "SPAM" || carpetaActual.id === "TRASH") p.set("includeSpamTrash", "true");
     if (siguientePagina) p.set("pageToken", siguientePagina);
-    const r = await apiPaciente((listaAgrupada ? "threads?" : "messages?") + p);
+    const r = await apiPaciente((listaAgrupada && !token.ms ? "threads?" : "messages?") + p);
     if (carga !== cargaEnCurso) return;
     siguientePagina = r.nextPageToken || null;
-    const ids = ((listaAgrupada ? r.threads : r.messages) || []).map(m => m.id);
+    let ids = [];
+    if (token.ms) agregarMs(r.messages, enfocar);
+    else ids = ((listaAgrupada ? r.threads : r.messages) || []).map(m => m.id);
     const meta = "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
     // Se piden de 25 en 25 para no saturar el límite de Gmail. Cada grupo se muestra apenas llega.
     const primeroNuevo = mensajes.length;
@@ -1319,6 +1779,8 @@ function etiquetasLocales(ids, agregar, quitar){
 }
 async function cambiarEtiquetas(ids, agregar, quitar){
   ids = [].concat(ids);
+  if (token && token.ms && agregar.concat(quitar).includes("INBOX")) // en Outlook cada mensaje está en una sola carpeta
+    quitar = quitar.concat(ids.flatMap(etiquetasDe).filter(l => !["INBOX", "UNREAD", "STARRED"].includes(l)));
   if (ids.length === 1) await api("messages/" + ids[0] + "/modify", {method: "POST", json: {addLabelIds: agregar, removeLabelIds: quitar}});
   else for (let k = 0; k < ids.length; k += 1000) // máximo que acepta Gmail por pedido
     await api("messages/batchModify", {method: "POST", json: {ids: ids.slice(k, k + 1000), addLabelIds: agregar, removeLabelIds: quitar}});
@@ -1339,6 +1801,7 @@ async function moverARecibidos({papelera, mover}){
   if (mover.length) await cambiarEtiquetas(mover, ["INBOX"], ["SPAM"]);
 }
 async function enviarAPapelera(ids){
+  if (token && token.ms) return api("messages/batchTrash", {method: "POST", json: {ids}});
   for (let k = 0; k < ids.length; k += 10)
     await Promise.all(ids.slice(k, k + 10).map(id => api("messages/" + id + "/trash", {method: "POST"})));
 }
@@ -1435,6 +1898,7 @@ async function preguntarVaciar(){
   catch(e){ if (token) anunciar(errorTexto(e)); return; }
   if (!porVaciar.length){ anunciar("La papelera ya está vacía."); return; }
   $("textoVaciar").textContent = (porVaciar.length === 1 ? "Se borrará para siempre 1 mensaje. No se podrá recuperar." : "Se borrarán para siempre " + porVaciar.length + " mensajes. No se podrán recuperar.");
+  if (token.ms) $("textoVaciar").textContent = porVaciar.length === 1 ? "Se borrará de la papelera 1 mensaje." : "Se borrarán de la papelera " + porVaciar.length + " mensajes.";
   $("avisoVaciar").hidden = !!token.borrar;
   $("errVaciar").textContent = "";
   anunciar("");
@@ -1622,8 +2086,17 @@ function abrirRedaccion(datos){
   else { const t = $("txtCuerpo"); t.focus(); t.setSelectionRange(0, 0); t.scrollTop = 0; }
 }
 
+// Pasa el HTML de un correo a texto conservando los saltos de línea.
+function htmlATexto(html){
+  const d = document.createElement("div"); htmlSeguro(html, d);
+  const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) if (!n.parentElement.closest("pre")) n.nodeValue = n.nodeValue.replace(/\s+/g, " ");
+  d.querySelectorAll("br, hr").forEach(x => x.replaceWith("\n"));
+  d.querySelectorAll("p, div, li, ul, ol, blockquote, pre").forEach(x => { x.prepend("\n"); x.append("\n"); });
+  return d.textContent.split("\n").map(l => l.trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 function citar(m){
-  const t = m.contenido.texto || (() => { const d = document.createElement("div"); htmlSeguro(m.contenido.html || "", d); return d.innerText || d.textContent; })();
+  const t = m.contenido.texto || htmlATexto(m.contenido.html || "");
   return t.split(/\r?\n/).map(l => "> " + l).join("\n");
 }
 
@@ -1644,7 +2117,7 @@ async function prepararRespuesta(tipo){
   if (tipo === "reenviar"){
     const encabezado = "\n\n---------- Mensaje reenviado ----------\nDe: " + de + "\nFecha: " + fecha +
       "\nAsunto: " + asuntoOrig + "\nPara: " + cabecera(m, "To") + (cabecera(m, "Cc") ? "\nCC: " + cabecera(m, "Cc") : "") + "\n\n";
-    const cuerpoOrig = m.contenido.texto || (() => { const d = document.createElement("div"); htmlSeguro(m.contenido.html || "", d); return d.textContent; })();
+    const cuerpoOrig = m.contenido.texto || htmlATexto(m.contenido.html || "");
     abrirRedaccion({
       tipo, asunto: /^(fwd?|rv|reenv):/i.test(asuntoOrig) ? asuntoOrig : "Fwd: " + asuntoOrig,
       cuerpo: encabezado + cuerpoOrig, idOriginal: m.id, adjuntosOriginales: m.contenido.adjuntos.slice()
@@ -1667,7 +2140,7 @@ async function prepararRespuesta(tipo){
     tipo, para: para ? para + ", " : "", cc: cc ? cc + ", " : "",
     asunto: /^re:/i.test(asuntoOrig) ? asuntoOrig : "Re: " + asuntoOrig,
     cuerpo: "\n\nEl " + fecha + ", " + de + " escribió:\n" + citar(m),
-    threadId: m.threadId, inReplyTo: idMensaje, references: referencias
+    idRespondido: m.id, threadId: m.threadId, inReplyTo: idMensaje, references: referencias
   });
 }
 function formatearDireccionLegible(d){ return d.nombre ? d.nombre + " <" + d.correo + ">" : d.correo; }
@@ -1752,7 +2225,9 @@ async function enviar(){
     }
     for (const f of adjuntosNuevos) adjuntos.push({nombre: f.name, tipo: f.type, bytes: await leerArchivo(f)});
     const total = adjuntos.reduce((s, a) => s + a.bytes.length, 0);
-    if (total > LIMITE_ADJUNTOS) throw new Error("Los adjuntos suman " + tamano(total) + "; Gmail acepta hasta 25 MB. Quita alguno o compártelo como enlace.");
+    if (total > LIMITE_ADJUNTOS) throw new Error("Los adjuntos suman " + tamano(total) + "; el máximo es 25 MB. Quita alguno o compártelo como enlace.");
+    if (token && token.ms) await enviarMs({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos, responderA: redaccion.idRespondido});
+    else {
     const mime = construirMime({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos,
       inReplyTo: redaccion.inReplyTo, references: redaccion.references});
     // Se envía como JSON al mismo servidor que usa el resto de la app (gmail.googleapis.com).
@@ -1760,6 +2235,7 @@ async function enviar(){
     const datos = {raw};
     if (redaccion.threadId) datos.threadId = redaccion.threadId;
     await api("messages/send", {method: "POST", json: datos});
+    }
     para.concat(cc, cco).forEach(d => aprender(d, 1)); rehacerContactos();
     cerrarRedaccion(true);
     anunciar("Mensaje enviado.");
@@ -1788,6 +2264,7 @@ let deGoogle = new Map();   // correo -> {nombre, correo}: contactos de Google
 let aprendidos = new Map(); // correo -> {nombre, correo, peso}: direcciones vistas en los correos (solo en memoria)
 let fallaContactos = "", avisoContactosDado = false;
 async function cargarContactos(){
+  const sesion = token;
   const lista = new Map();
   const agregar = (p) => {
     const nombre = (p.names && p.names[0] && p.names[0].displayName) || "";
@@ -1809,6 +2286,7 @@ async function cargarContactos(){
   try { await leer("https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses", "connections"); }
   catch(e){ fallaContactos = errorTexto(e); }
   try { await leer("https://people.googleapis.com/v1/otherContacts?readMask=names,emailAddresses", "otherContacts"); } catch(e){}
+  if (token !== sesion) return;
   deGoogle = lista;
   rehacerContactos();
 }
@@ -1828,11 +2306,13 @@ function aprenderDeLista(grupo){
 }
 // Destinatarios de los últimos 100 enviados: así se sugieren también quienes no están en los contactos.
 async function aprenderDeEnviados(){
+  const sesion = token;
   try {
     const r = await api("messages?labelIds=SENT&maxResults=100");
     const ids = (r.messages || []).map(m => m.id);
     for (let k = 0; k < ids.length; k += 20){
       const grupo = await Promise.all(ids.slice(k, k + 20).map(id => api("messages/" + id + "?format=metadata&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Bcc")));
+      if (token !== sesion) return;
       grupo.forEach(m => ["To", "Cc", "Bcc"].forEach(h => separarDirecciones(cabecera(m, h)).forEach(d => aprender(d, 1))));
       rehacerContactos();
     }
@@ -1879,7 +2359,7 @@ function prepararCombo(input){
     if (t.texto.length < 2) return;
     const items = buscarContactos(t.texto);
     if (!items.length){
-      if (fallaContactos && !avisoContactosDado){ avisoContactosDado = true; anunciar("No se pudieron cargar tus contactos de Google. " + fallaContactos); }
+      if (fallaContactos && !avisoContactosDado){ avisoContactosDado = true; anunciar("No se pudieron cargar tus contactos. " + fallaContactos); }
       return;
     }
     const ul = document.createElement("ul");
@@ -2241,6 +2721,7 @@ function actualizar(){
 function abrirAyuda(){ $("dlgAyuda").showModal(); $("btnCerrarAyuda").focus(); }
 
 $("btnEntrar").addEventListener("click", entrar);
+$("btnEntrarMs").addEventListener("click", entrarMs);
 $("btnGuardarCliente").addEventListener("click", () => {
   const v = $("inpCliente").value.trim();
   if (v && !/\.apps\.googleusercontent\.com$/.test(v)){ anunciar("Ese código no parece un ID de cliente: debe terminar en .apps.googleusercontent.com"); return; }
@@ -2317,18 +2798,18 @@ function ponerCantidad(n){
 }
 
 /* ===================== BARRA DE MENÚS ===================== */
-function requiereSesion(f){ return () => { if (!token){ anunciar("Primero inicia sesión con Google."); return; } f(); }; }
+function requiereSesion(f){ return () => { if (!token){ anunciar("Primero inicia sesión."); return; } f(); }; }
 function irCarpeta(id, nombre){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); abrirCarpeta({id, nombre, q: ""}, true); }); }
 function enCorreo(f){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); f(); }); }
 function abrirAjustes(){
   $("app").hidden = true; $("vistaContactos").hidden = true; $("inicio").hidden = false;
   $("tituloInicio").textContent = "Ajustes";
-  $("msgInicio").textContent = token ? "Ya iniciaste sesión. Para volver al correo pulsa Volver al correo." : "Pulsa Entrar con Google para iniciar sesión.";
-  if (token) $("btnEntrar").textContent = "Volver al correo";
+  $("msgInicio").textContent = token ? "Ya iniciaste sesión. Para volver al correo pulsa Volver al correo." : "Elige con qué cuenta quieres entrar.";
+  if (token){ $("btnEntrar").textContent = "Volver al correo"; $("btnEntrarMs").hidden = true; }
   $("inpCliente").focus();
 }
 function acercaDe(){
-  anunciar("Accesiblemail, cliente de correo ligero y accesible. Soluciones Accesibles. Lee tu correo de Gmail en línea, sin descargarlo a la computadora. Contacto: solucionesaccesibles@hotmail.com");
+  anunciar("Accesiblemail, cliente de correo ligero y accesible. Soluciones Accesibles. Lee tu correo de Gmail, Hotmail y Outlook en línea, sin descargarlo a la computadora. Contacto: solucionesaccesibles@hotmail.com");
 }
 
 const MENUS = [
@@ -2336,6 +2817,10 @@ const MENUS = [
     {t: "Mensaje nuevo", a: "N", f: requiereSesion(() => abrirRedaccion())},
     {t: "Actualizar", a: "A", f: requiereSesion(() => actualizar())},
     "-",
+    {t: "Cambiar de cuenta", sub: [
+      {t: "Gmail", radio: "cuenta", valor: "google", f: () => cambiarCuenta("google")},
+      {t: "Hotmail u Outlook", radio: "cuenta", valor: "ms", f: () => cambiarCuenta("ms")}
+    ]},
     {t: "Firma", f: requiereSesion(() => abrirFirma())},
     {t: "Ajustes", f: abrirAjustes},
     {t: "Cerrar sesión", f: requiereSesion(() => salir())}
@@ -2469,7 +2954,7 @@ function itemsMenu(ul){ return Array.from(ul.querySelectorAll('[role^="menuitem"
 function refrescarEstados(ul){
   itemsMenu(ul).forEach(x => {
     const it = x._item; if (!it) return;
-    if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : ajustes.tema) === it.valor ? "true" : "false");
+    if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : it.radio === "cuenta" ? (token ? cuentaTipo : "") : ajustes.tema) === it.valor ? "true" : "false");
     if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
     if (it.check === "agrupar") x.setAttribute("aria-checked", agrupar ? "true" : "false");
     if (it.check === "previa") x.setAttribute("aria-checked", vistaPrevia ? "true" : "false");
@@ -2778,10 +3263,30 @@ function contextoEn(lista, ev){
 
 /* ===================== INICIO ===================== */
 (function(){
+  const vuelta = new URLSearchParams(location.hash.slice(1)), estado = vuelta.get("state") || "";
+  if (estado.startsWith("v.") && canalMs){ // ventana aparte abierta desde un mensaje a medio escribir
+    history.replaceState(null, "", location.pathname);
+    canalMs.postMessage({respuesta: vuelta.toString()});
+    document.body.innerHTML = "<main><h1 tabindex='-1'>Listo</h1><p>Ya puedes cerrar esta ventana con Alt+F4 y volver a tu mensaje en Accesiblemail.</p></main>";
+    document.querySelector("h1").focus();
+    setTimeout(() => window.close(), 300);
+    return;
+  }
   try {
-    const t = JSON.parse(sessionStorage.getItem("token2") || "null");
-    if (t && Date.now() < t.vence){ token = t; prepararCliente().catch(() => {}); arrancar(false); return; }
+    const g = JSON.parse(sessionStorage.getItem("sesiones") || "null");
+    if (g){ ["google", "ms"].forEach(k => { if (sesionViva(g[k])) sesiones[k] = g[k]; }); cuentaTipo = g.activa === "ms" ? "ms" : "google"; }
   } catch(e){}
+  if (estado.startsWith("p.")){
+    history.replaceState(null, "", location.pathname);
+    let entrada = null;
+    try { entrada = JSON.parse(sessionStorage.getItem("entradaMs") || "null"); sessionStorage.removeItem("entradaMs"); } catch(e){}
+    $("msgInicio").textContent = "Completando el inicio de sesión de Microsoft…";
+    prepararCliente().catch(() => {});
+    recibirMs(vuelta, entrada).catch(e => { $("msgInicio").textContent = errorTexto(e); anunciar(errorTexto(e)); $("btnEntrarMs").focus(); });
+    return;
+  }
+  const guardada = sesiones[cuentaTipo] || sesiones.google || sesiones.ms;
+  if (guardada){ activarSesion(guardada); prepararCliente().catch(() => {}); arrancar(false); return; }
   prepararCliente().catch(e => { $("msgInicio").textContent = errorTexto(e); });
 })();
 </script>
