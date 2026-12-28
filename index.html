@@ -354,7 +354,7 @@ section.caja{max-width:900px;padding:16px}
   <h3>Menús</h3>
   <ul>
     <li>Alt o F10: ir a la barra de menús, y otra vez Alt o F10 para salir. También Alt+M, o M fuera de un campo de texto. Flechas izquierda y derecha: cambiar de menú. Flecha abajo o Intro: abrir. Escape: cerrar y volver a donde estabas.</li>
-    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (cantidad de correos, vista previa, contraste, tamaño de letra e interlineado) y Ayuda.</li>
+    <li>Menús: Archivo, Mensaje, Ir, Contactos, Ver (cantidad de correos, vista previa, aviso de correo nuevo, contraste, tamaño de letra e interlineado) y Ayuda.</li>
     <li>Ver, Mostrar correos: elige si se cargan 25, 50, 100 o 200 correos cada vez. Flecha derecha o Intro abre el submenú; flecha izquierda o Escape lo cierra. La app recuerda tu elección.</li>
     <li>Tamaño de letra: + aumentar, - reducir, 0 tamaño normal (fuera de un campo de texto).</li>
   </ul>
@@ -362,6 +362,7 @@ section.caja{max-width:900px;padding:16px}
   <ul>
     <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
     <li>De cada mensaje se lee el remitente, el asunto, la fecha y las primeras líneas del contenido. Para no escuchar esas líneas, desactiva «Vista previa del contenido» en el menú Ver.</li>
+    <li>Correo nuevo: la app revisa Recibidos cada minuto, dice de quién es lo que llegó y lo agrega al principio de la lista, sin moverte de donde estás. Mientras escribes un mensaje no interrumpe. Solo revisa la cuenta que estás usando. En el menú Ver puedes desactivarlo o pedir también notificaciones de Windows, para enterarte cuando estás en otra ventana con la app abierta.</li>
     <li>Intro u O: abrir el mensaje.</li>
     <li>Los correos de una misma cadena se agrupan en una sola línea, que dice cuántos mensajes tiene. Intro la abre en el primer mensaje sin leer o, si ya leíste todo, en el más reciente. Flecha derecha la expande para ver sus mensajes uno por uno; flecha izquierda la contrae.</li>
     <li>Sobre la línea de una conversación, archivar, borrar, marcar como leído y quitar destacado valen para todos sus mensajes; antes de borrarla, la app pide confirmación. Responder y reenviar usan el mensaje más reciente.</li>
@@ -1205,7 +1206,108 @@ async function arrancar(sinContactos){
     if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; al escribir direcciones solo se sugerirán las de tus correos.");
     else await cargarContactos();
     if (token === sesion) aprenderDeEnviados();
+    if (token === sesion) revisarNuevos(); // toma nota de lo que ya hay, para avisar solo de lo que llegue después
   } catch(e){ if (token && token === sesion) anunciar(errorTexto(e)); }
+}
+
+/* ===================== AVISO DE CORREO NUEVO ===================== */
+// Cada minuto se miran los últimos correos de Recibidos de la cuenta en uso. Lo nuevo se agrega arriba en la lista sin mover el foco.
+const META_LISTA = "?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
+const TITULO = document.title;
+let avisarNuevos = true, avisarWindows = false;
+try { avisarNuevos = localStorage.getItem("avisarNuevos") !== "no"; avisarWindows = localStorage.getItem("avisarWindows") === "si"; } catch(e){}
+let vigilancia = null, revisando = false; // vigilancia: {sesion, vistos, fecha, vencida}
+
+async function revisarNuevos(){
+  if (!avisarNuevos || !token || revisando || cargandoPagina || enviando || $("app").hidden && $("vistaContactos").hidden || document.querySelector("dialog[open]")) return;
+  const sesion = token;
+  // Con la sesión de Google vencida no se pregunta al servidor: eso sacaría a la persona de lo que está leyendo.
+  if (!sesion.ms && Date.now() > sesion.vence){
+    if (vigilancia && !vigilancia.vencida){ vigilancia.vencida = true; avisar("La sesión de Google venció y ya no se revisa el correo nuevo. Pulsa A para volver a entrar."); }
+    return;
+  }
+  revisando = true;
+  try {
+    const r = await api("messages?labelIds=INBOX&maxResults=15");
+    const ids = (r.messages || []).map(m => m.id);
+    const v = vigilancia && vigilancia.sesion === sesion ? vigilancia : null;
+    const porVer = v ? ids.filter(id => !v.vistos.has(id)) : ids.slice(0, 1);
+    const datos = await Promise.all(porVer.map(id => api("messages/" + id + META_LISTA)));
+    if (token !== sesion) return;
+    const fecha = Math.max(v ? v.fecha : 0, ...datos.map(m => Number(m.internalDate)));
+    if (!v){ vigilancia = {sesion, vistos: new Set(ids), fecha}; return; }
+    // La fecha descarta los correos antiguos que se devuelven a Recibidos o que suben al borrar otros.
+    const nuevos = datos.filter(m => Number(m.internalDate) > v.fecha && (m.labelIds || []).includes("UNREAD") && !mensajeCargado(m.id))
+      .sort((a, b) => a.internalDate - b.internalDate);
+    ids.forEach(id => v.vistos.add(id)); v.fecha = fecha;
+    if (!nuevos.length) return;
+    if (carpetaActual.id === "INBOX" && !carpetaActual.q && !cargandoPagina) await insertarNuevos(nuevos, sesion);
+    if (token !== sesion) return;
+    const u = nuevos[nuevos.length - 1], de = nombreVisible(cabecera(u, "From")) + ": " + (cabecera(u, "Subject") || "(sin asunto)");
+    avisar(nuevos.length === 1 ? "Correo nuevo de " + de : nuevos.length + " correos nuevos. El último, de " + de, nuevos.length);
+    const x = await api("labels/INBOX").catch(() => null), b = document.querySelector('#carpetas button[data-id="INBOX"]');
+    if (token === sesion && x && b) b.textContent = "Recibidos" + (x.messagesUnread ? " (" + x.messagesUnread + " sin leer)" : "");
+  } catch(e){ /* sin conexión o servidor ocupado: se intenta de nuevo al minuto siguiente */ }
+  finally { revisando = false; }
+}
+function avisar(texto, n){
+  if (document.hasFocus()){ anunciar(texto); return; }
+  $("estado").textContent = texto;
+  if (n) document.title = "Correo nuevo - " + TITULO;
+  if (avisarWindows && self.Notification && Notification.permission === "granted"){
+    const a = new Notification("Accesiblemail", {body: texto, tag: "correo"});
+    a.onclick = () => { window.focus(); a.close(); };
+  }
+}
+async function insertarNuevos(nuevos, sesion){
+  const carga = cargaEnCurso, grupos = new Map();
+  for (const m of nuevos){
+    const id = listaAgrupada ? m.threadId : m.id;
+    if (!grupos.has(id)) grupos.set(id, []);
+    grupos.get(id).push(m);
+  }
+  for (const [id, msgs] of grupos){
+    const completos = listaAgrupada && !sesion.ms ? mensajesVisibles((await api("threads/" + id + META_LISTA)).messages || []) : msgs;
+    if (token !== sesion || carga !== cargaEnCurso) return;
+    if (!completos.length) continue;
+    let h = hilos.find(x => x.id === id);
+    const actual = mensajeSeleccionado();
+    if (h){
+      const filas = filasDeHilo(h);
+      // La conversación donde está el cursor, o que está marcada, no se mueve: se verá completa al actualizar.
+      if (filas.some(f => f === actual || marcados.has(f.id))) continue;
+      filas.forEach(f => { const o = $("m-" + f.id); if (o) o.remove(); });
+      mensajes = mensajes.filter(f => !filas.includes(f)); hilos = hilos.filter(x => x !== h);
+      if (sesion.ms) h.msgs.push(...completos); else h.msgs = completos;
+    } else h = {id, msgs: completos, expandido: false};
+    const vacio = $("vacio"), enVacio = vacio && document.activeElement === vacio;
+    if (vacio) vacio.remove();
+    hilos.unshift(h);
+    const filas = filasDeHilo(h);
+    mensajes.unshift(...filas);
+    $("lista").prepend(...filas.map(crearOpcion));
+    if (mensajes.length === filas.length) seleccionar(0, enVacio);
+    aprenderDeLista(completos);
+  }
+}
+setInterval(revisarNuevos, 60000);
+window.addEventListener("focus", () => { document.title = TITULO; revisarNuevos(); });
+function alternarAvisos(){
+  avisarNuevos = !avisarNuevos; vigilancia = null;
+  try { localStorage.setItem("avisarNuevos", avisarNuevos ? "si" : "no"); } catch(e){}
+  anunciar(avisarNuevos ? "Aviso de correo nuevo activado." : "Aviso de correo nuevo desactivado.");
+  revisarNuevos();
+}
+async function alternarAvisosWindows(){
+  if (!avisarWindows){
+    if (!self.Notification){ anunciar("Este navegador no permite notificaciones."); return; }
+    if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted"){
+      anunciar("El navegador no dio permiso para mostrar notificaciones. Se cambia en los permisos del sitio, en la configuración del navegador."); return;
+    }
+  }
+  avisarWindows = !avisarWindows;
+  try { localStorage.setItem("avisarWindows", avisarWindows ? "si" : "no"); } catch(e){}
+  anunciar(avisarWindows ? "Notificaciones de Windows activadas. Avisarán cuando estés en otra ventana." : "Notificaciones de Windows desactivadas.");
 }
 
 /* ===================== CARPETAS ===================== */
@@ -3049,6 +3151,8 @@ const MENUS = [
   {nombre: "Ver", items: [
     {t: "Mostrar correos", sub: CANTIDADES.map(n => ({t: n + " correos", radio: "cantidad", valor: n, f: () => ponerCantidad(n)}))},
     {t: "Vista previa del contenido", check: "previa", f: alternarVistaPrevia},
+    {t: "Avisar del correo nuevo", check: "nuevos", f: alternarAvisos},
+    {t: "Notificaciones de Windows al estar en otra ventana", check: "windows", f: alternarAvisosWindows},
     "-",
     ...TEMAS.map(([id, n]) => ({t: n, radio: "tema", valor: id, f: () => ponerTema(id)})),
     "-",
@@ -3131,6 +3235,8 @@ function refrescarEstados(ul){
     else if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : ajustes.tema) === it.valor ? "true" : "false");
     if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
     if (it.check === "agrupar") x.setAttribute("aria-checked", agrupar ? "true" : "false");
+    if (it.check === "nuevos") x.setAttribute("aria-checked", avisarNuevos ? "true" : "false");
+    if (it.check === "windows") x.setAttribute("aria-checked", avisarWindows ? "true" : "false");
     if (it.check === "previa") x.setAttribute("aria-checked", vistaPrevia ? "true" : "false");
     if (it.check === "letra") x.setAttribute("aria-checked", ajustes.letra !== "normal" ? "true" : "false");
   });
