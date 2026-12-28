@@ -123,7 +123,8 @@ section.caja{max-width:900px;padding:16px}
 <!-- ============ PANTALLA DE INICIO ============ -->
 <section id="inicio" class="caja" aria-labelledby="tituloInicio">
   <h2 id="tituloInicio">Iniciar sesión</h2>
-  <p id="msgInicio">Elige con qué cuenta quieres entrar. Después puedes abrir también la otra y cambiar entre las dos desde el menú Archivo.</p>
+  <p id="msgInicio">Elige con qué cuenta quieres entrar. Después puedes agregar otras y pasar de una a otra desde el menú Archivo, Cambiar de cuenta.</p>
+  <div id="cuentasInicio" class="barra" hidden></div>
   <div class="barra">
     <button id="btnEntrar" type="button">Entrar con Google (Gmail)</button>
     <button id="btnEntrarMs" type="button">Entrar con Microsoft (Hotmail, Outlook)</button>
@@ -382,7 +383,7 @@ section.caja{max-width:900px;padding:16px}
   <h3>Al redactar</h3>
   <ul>
     <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo y haz una pausa: la app dice la primera sugerencia, tomada de tus contactos y de las personas a quienes ya escribiste. Intro la agrega; con flecha abajo y arriba eliges otra; Escape cierra las sugerencias. Después puedes escribir otro nombre para agregar más destinatarios.</li>
-    <li>Archivo, Cambiar de cuenta: pasa de Gmail a Hotmail u Outlook y al revés. Las dos sesiones pueden estar abiertas a la vez.</li>
+    <li>Archivo, Cambiar de cuenta: muestra tus cuentas por su dirección; elige una con Intro para pasar a ella. Ahí mismo puedes agregar otras de Gmail, Hotmail u Outlook. Pueden estar todas abiertas a la vez. Cerrar sesión quita de la lista la cuenta que estás usando.</li>
     <li>Archivo, Firma: escribe tus datos de contacto y se agregarán solos al final de tus mensajes. El cursor queda antes de la firma, listo para escribir. En cada mensaje puedes cambiarla o borrarla.</li>
     <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
     <li>Si la sesión vence mientras escribes, no pierdes el mensaje: aparece ahí mismo un botón para volver a entrar. Después pulsa otra vez Enviar.</li>
@@ -414,8 +415,9 @@ const LIMITE_ADJUNTOS = 24 * 1024 * 1024;
 let clienteToken = null;
 let token = null;            // {valor, vence}
 let miCorreo = "";
-// Puede haber una sesión de cada servicio a la vez; token es la que se está usando.
-let sesiones = {google: null, ms: null};
+let sesiones = [];           // tokens de todas las cuentas abiertas; token es la que se está usando
+let conocidas = [];          // {ms, correo}: cuentas usadas en este navegador, sin contraseñas ni permisos
+try { conocidas = JSON.parse(localStorage.getItem("cuentas") || "[]").filter(c => c && c.correo); } catch(e){}
 let cuentaTipo = "google";   // "google" o "ms": la sesión actual o, si venció, la última
 let contactos = [];          // {nombre, correo, clave, peso}: lo que se sugiere al escribir direcciones
 let etiquetas = {};          // id -> nombre visible
@@ -465,23 +467,52 @@ function traducirErrorGoogle(estado, texto){
 /* ===================== SESIONES ===================== */
 function servicio(){ return cuentaTipo === "ms" ? {empresa: "Microsoft", correo: "Outlook"} : {empresa: "Google", correo: "Gmail"}; }
 function sesionViva(t){ return !!t && (!!t.refresco || Date.now() < t.vence); }
-function guardarSesiones(){ try { sessionStorage.setItem("sesiones", JSON.stringify({activa: cuentaTipo, google: sesiones.google, ms: sesiones.ms})); } catch(e){} }
-function activarSesion(t){ token = t; cuentaTipo = t.ms ? "ms" : "google"; sesiones[cuentaTipo] = t; guardarSesiones(); }
-function olvidarSesion(){ token = null; sesiones[cuentaTipo] = null; guardarSesiones(); }
+function guardarSesiones(){ try { sessionStorage.setItem("sesiones", JSON.stringify({activa: sesiones.indexOf(token), lista: sesiones})); } catch(e){} }
+function guardarConocidas(){ try { localStorage.setItem("cuentas", JSON.stringify(conocidas)); } catch(e){} }
+function mismaCuenta(a, b){ return !!a.ms === !!b.ms && (a.correo || "").toLowerCase() === (b.correo || "").toLowerCase(); }
+function activarSesion(t){ token = t; cuentaTipo = t.ms ? "ms" : "google"; if (!sesiones.includes(t)) sesiones.push(t); guardarSesiones(); }
+function olvidarSesion(){ sesiones = sesiones.filter(t => t !== token); token = null; guardarSesiones(); }
+// Cuando el servicio confirma de qué correo es la sesión actual.
+function registrarCuenta(correo){
+  token.correo = correo;
+  sesiones = sesiones.filter(t => t === token || !mismaCuenta(t, token)); // si se volvió a entrar, sobra la sesión anterior
+  if (!conocidas.some(c => mismaCuenta(c, token))){ conocidas.push({ms: !!token.ms, correo}); guardarConocidas(); }
+  guardarSesiones();
+}
 function restaurarInicio(){
   $("tituloInicio").textContent = "Iniciar sesión"; $("btnEntrar").textContent = "Entrar con Google (Gmail)"; $("btnEntrarMs").hidden = false;
+  const zona = $("cuentasInicio"); zona.innerHTML = ""; zona.hidden = !conocidas.length;
+  conocidas.forEach(c => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = "Entrar con " + c.correo;
+    b._cuenta = c; b.addEventListener("click", () => cambiarCuenta(c));
+    zona.appendChild(b);
+  });
 }
-function usarSesion(tipo){
-  activarSesion(sesiones[tipo]);
+let otraCuenta = false; // la sesión de Google que se está pidiendo no es para seguir donde estaba
+function usarSesion(t){
+  activarSesion(t);
   carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""}; $("buscar").value = "";
-  $("vistaContactos").hidden = true; libreta = []; marcasC.clear();
   arrancar(false);
 }
-function cambiarCuenta(tipo){
-  if (token && cuentaTipo === tipo){ anunciar("Ya estás en " + servicio().correo + (miCorreo ? ", " + miCorreo : "") + "."); return; }
-  if (sesionViva(sesiones[tipo])) usarSesion(tipo);
-  else if (tipo === "ms") entrarMs();
-  else entrarGoogle();
+function cambiarCuenta(c){
+  if (token && mismaCuenta(c, token)){
+    if ($("inicio").hidden) anunciar("Ya estás en " + c.correo + "."); else { restaurarInicio(); arrancar(false); }
+    return;
+  }
+  const t = sesiones.find(x => mismaCuenta(x, c));
+  if (sesionViva(t)){ usarSesion(t); return; }
+  if (c.ms) entrarMs(c.correo);
+  else { otraCuenta = c.correo !== miCorreo; anunciar("Entrando en " + c.correo + "…"); entrarGoogle({prompt: "", login_hint: c.correo}); }
+}
+function agregarCuenta(tipo){
+  if (tipo === "ms") entrarMs();
+  else { otraCuenta = true; entrarGoogle({prompt: "select_account"}); }
+}
+function itemsCuentas(){
+  return conocidas.map(c => ({t: c.correo + (sesionViva(sesiones.find(t => mismaCuenta(t, c))) ? "" : " (hay que entrar)"), radio: "cuenta",
+    valor: c, f: () => cambiarCuenta(c)})).concat(conocidas.length ? ["-"] : [], [
+    {t: "Agregar cuenta de Gmail…", f: () => agregarCuenta("google")},
+    {t: "Agregar cuenta de Hotmail u Outlook…", f: () => agregarCuenta("ms")}]);
 }
 
 /* ===================== AUTENTICACIÓN ===================== */
@@ -524,7 +555,8 @@ function recibirToken(resp){
     return;
   }
   const sinContactos = !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[1]);
-  if (cuentaTipo !== "google") carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""};
+  if (otraCuenta || cuentaTipo !== "google"){ carpetaActual = {id: "INBOX", nombre: "Recibidos", q: ""}; $("buscar").value = ""; }
+  otraCuenta = false;
   activarSesion({valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000, borrar: google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)});
   if (btnReentrar.isConnected){ seguirEnDialogo(); return; }
   arrancar(sinContactos);
@@ -538,12 +570,12 @@ function entrar(){
     return;
   }
   restaurarInicio();
-  if (sesionViva(sesiones.google) && token !== sesiones.google){ usarSesion("google"); return; }
-  entrarGoogle();
+  otraCuenta = false;
+  entrarGoogle({prompt: ""});
 }
-function entrarGoogle(){
-  if (!clienteToken){ prepararCliente().then(() => clienteToken && clienteToken.requestAccessToken({prompt: ""})).catch(e => anunciar(errorTexto(e))); return; }
-  clienteToken.requestAccessToken({prompt: ""});
+function entrarGoogle(como){
+  if (!clienteToken){ prepararCliente().then(() => clienteToken && clienteToken.requestAccessToken(como)).catch(e => anunciar(errorTexto(e))); return; }
+  clienteToken.requestAccessToken(como);
 }
 
 /* Si la sesión vence con un cuadro abierto (redactar, contacto, firma), se vuelve a entrar desde ahí mismo,
@@ -564,6 +596,7 @@ async function seguirEnDialogo(){
       anunciar("Entraste con otra cuenta, " + perfil.emailAddress + ". Vuelve a entrar con " + miCorreo + ".");
       btnReentrar.focus(); return;
     }
+    registrarCuenta(perfil.emailAddress);
   } catch(e){ anunciar(errorTexto(e)); return; }
   btnReentrar.remove();
   const err = d.querySelector(".error"); if (err) err.textContent = "";
@@ -586,19 +619,23 @@ function sesionVencida(){
   $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
   restaurarInicio();
   const empresa = servicio().empresa;
-  $("msgInicio").textContent = "La sesión de " + empresa + " venció (dura " + (cuentaTipo === "ms" ? "un día" : "una hora") + "). Pulsa Entrar con " + empresa + " para continuar.";
-  $(cuentaTipo === "ms" ? "btnEntrarMs" : "btnEntrar").focus();
-  anunciar("La sesión venció. Pulsa Entrar con " + empresa + " para continuar.");
+  const suyo = Array.from($("cuentasInicio").children).find(b => mismaCuenta(b._cuenta, {ms: cuentaTipo === "ms", correo: miCorreo}));
+  const quien = suyo ? miCorreo : empresa;
+  $("msgInicio").textContent = "La sesión de " + quien + " venció (dura " + (cuentaTipo === "ms" ? "un día" : "una hora") + "). Pulsa Entrar con " + quien + " para continuar.";
+  (suyo || $(cuentaTipo === "ms" ? "btnEntrarMs" : "btnEntrar")).focus();
+  anunciar("La sesión venció. Pulsa Entrar con " + quien + " para continuar.");
   return "La sesión venció.";
 }
 
 function salir(){
+  const cerrada = miCorreo || servicio().correo;
+  if (token){ conocidas = conocidas.filter(c => !mismaCuenta(c, token)); guardarConocidas(); }
   if (token && !token.ms && window.google) google.accounts.oauth2.revoke(token.valor, () => {});
   olvidarSesion();
   $("app").hidden = true; $("vistaContactos").hidden = true; $("barraPrincipal").hidden = true; $("inicio").hidden = false;
-  const cerrada = servicio().correo, otra = cuentaTipo === "ms" ? "google" : "ms";
   miCorreo = ""; restaurarInicio();
-  if (sesionViva(sesiones[otra])){ avisoArranque = "Se cerró la sesión de " + cerrada + ". "; usarSesion(otra); return; }
+  const otra = sesiones.find(sesionViva);
+  if (otra){ avisoArranque = "Se cerró la sesión de " + cerrada + ". "; usarSesion(otra); return; }
   $("cuenta").textContent = "Sin sesión iniciada";
   $("msgInicio").textContent = "Sesión cerrada.";
   $("btnEntrar").focus();
@@ -656,14 +693,13 @@ async function direccionEntradaMs(estado, verificador, correo){
   return LOGIN_MS + "authorize?" + p;
 }
 // Lo normal: ir a la página de Microsoft en esta misma ventana y volver, sin ventanas emergentes.
-async function entrarMs(){
+async function entrarMs(correo){
   if (location.protocol === "file:"){ anunciar("Para iniciar sesión, la app debe abrirse desde su dirección web."); return; }
-  if (sesionViva(sesiones.ms) && token !== sesiones.ms){ usarSesion("ms"); return; }
   anunciar("Abriendo la página de Microsoft…");
   const estado = "p." + azar(), verificador = azar();
   try {
     sessionStorage.setItem("entradaMs", JSON.stringify({estado, verificador}));
-    location.assign(await direccionEntradaMs(estado, verificador));
+    location.assign(await direccionEntradaMs(estado, verificador, correo));
   } catch(e){ anunciar("No se pudo abrir el inicio de sesión de Microsoft. " + errorTexto(e)); }
 }
 // Con un mensaje a medio escribir no se puede salir de la página: se usa una ventana aparte.
@@ -707,11 +743,11 @@ async function recibirMs(p, entrada){
   arrancar(!/contacts\.readwrite/i.test(j.scope || ""));
 }
 // La sesión de Microsoft se renueva sola durante 24 horas.
-let renovacionMs = null;
+const renovacionesMs = new Map(); // sesión -> renovación en curso
 function renovarMs(t){
-  if (!renovacionMs) renovacionMs = pedirTokenMs({grant_type: "refresh_token", refresh_token: t.refresco})
-    .then(j => { ponerTokenMs(t, j); guardarSesiones(); }).finally(() => { renovacionMs = null; });
-  return renovacionMs;
+  if (!renovacionesMs.has(t)) renovacionesMs.set(t, pedirTokenMs({grant_type: "refresh_token", refresh_token: t.refresco})
+    .then(j => { ponerTokenMs(t, j); guardarSesiones(); }).finally(() => { renovacionesMs.delete(t); }));
+  return renovacionesMs.get(t);
 }
 
 /* ---------- Pedidos ---------- */
@@ -1104,7 +1140,7 @@ async function arrancar(sinContactos){
   const sesion = token, aviso = avisoArranque; avisoArranque = "";
   miCorreo = token.correo || ""; carpetasMs = null; cacheMs = new Map(); mudanzas = new Map();
   $("btnFirmaGmail").hidden = !!token.ms;
-  $("vistaContactos").hidden = true;
+  $("vistaContactos").hidden = true; libreta = []; marcasC.clear();
   $("inicio").hidden = true; $("app").hidden = false; $("barraPrincipal").hidden = false;
   anunciar(aviso + "Conectando con " + servicio().correo + "…");
   deGoogle = new Map(); aprendidos = new Map(); contactos = []; fallaContactos = "";
@@ -1113,11 +1149,11 @@ async function arrancar(sinContactos){
     await Promise.all([
       api("profile").then(perfil => {
         if (token !== sesion) return;
-        miCorreo = token.correo = perfil.emailAddress; guardarSesiones();
+        miCorreo = perfil.emailAddress; registrarCuenta(miCorreo);
         $("cuenta").textContent = "Cuenta de " + servicio().correo + ": " + miCorreo;
       }),
       cargarCarpetas(),
-      abrirCarpeta(carpetaActual, true, aviso + (token.ms || sesiones.ms ? servicio().correo + ". " : ""))
+      abrirCarpeta(carpetaActual, true, aviso + (conocidas.length > 1 && token.correo ? token.correo + ". " : token.ms || sesiones.length > 1 ? servicio().correo + ". " : ""))
     ]);
     if (token !== sesion) return;
     if (sinContactos) anunciar("Aviso: no se concedió el permiso de contactos; al escribir direcciones solo se sugerirán las de tus correos.");
@@ -2721,7 +2757,7 @@ function actualizar(){
 function abrirAyuda(){ $("dlgAyuda").showModal(); $("btnCerrarAyuda").focus(); }
 
 $("btnEntrar").addEventListener("click", entrar);
-$("btnEntrarMs").addEventListener("click", entrarMs);
+$("btnEntrarMs").addEventListener("click", () => entrarMs());
 $("btnGuardarCliente").addEventListener("click", () => {
   const v = $("inpCliente").value.trim();
   if (v && !/\.apps\.googleusercontent\.com$/.test(v)){ anunciar("Ese código no parece un ID de cliente: debe terminar en .apps.googleusercontent.com"); return; }
@@ -2805,7 +2841,7 @@ function abrirAjustes(){
   $("app").hidden = true; $("vistaContactos").hidden = true; $("inicio").hidden = false;
   $("tituloInicio").textContent = "Ajustes";
   $("msgInicio").textContent = token ? "Ya iniciaste sesión. Para volver al correo pulsa Volver al correo." : "Elige con qué cuenta quieres entrar.";
-  if (token){ $("btnEntrar").textContent = "Volver al correo"; $("btnEntrarMs").hidden = true; }
+  if (token){ $("btnEntrar").textContent = "Volver al correo"; $("btnEntrarMs").hidden = true; $("cuentasInicio").hidden = true; }
   $("inpCliente").focus();
 }
 function acercaDe(){
@@ -2817,10 +2853,7 @@ const MENUS = [
     {t: "Mensaje nuevo", a: "N", f: requiereSesion(() => abrirRedaccion())},
     {t: "Actualizar", a: "A", f: requiereSesion(() => actualizar())},
     "-",
-    {t: "Cambiar de cuenta", sub: [
-      {t: "Gmail", radio: "cuenta", valor: "google", f: () => cambiarCuenta("google")},
-      {t: "Hotmail u Outlook", radio: "cuenta", valor: "ms", f: () => cambiarCuenta("ms")}
-    ]},
+    {t: "Cambiar de cuenta", sub: itemsCuentas},
     {t: "Firma", f: requiereSesion(() => abrirFirma())},
     {t: "Ajustes", f: abrirAjustes},
     {t: "Cerrar sesión", f: requiereSesion(() => salir())}
@@ -2915,13 +2948,14 @@ function llenarMenu(ul, items){
       sm.setAttribute("role", "menu"); sm.setAttribute("aria-labelledby", x.id);
       x.setAttribute("aria-haspopup", "menu"); x.setAttribute("aria-expanded", "false"); x.setAttribute("aria-controls", sm.id);
       x._submenu = sm; sm._padre = x;
-      llenarMenu(sm, it.sub);
+      if (typeof it.sub !== "function") llenarMenu(sm, it.sub);
       l.appendChild(sm);
     }
     ul.appendChild(l);
   });
 }
 function abrirSubmenu(x){
+  if (typeof x._item.sub === "function"){ x._submenu.innerHTML = ""; llenarMenu(x._submenu, x._item.sub()); } // cambia según las cuentas abiertas
   x._submenu.hidden = false; x.setAttribute("aria-expanded", "true");
   refrescarEstados(x._submenu);
   itemsMenu(x._submenu)[0].focus();
@@ -2954,7 +2988,8 @@ function itemsMenu(ul){ return Array.from(ul.querySelectorAll('[role^="menuitem"
 function refrescarEstados(ul){
   itemsMenu(ul).forEach(x => {
     const it = x._item; if (!it) return;
-    if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : it.radio === "cuenta" ? (token ? cuentaTipo : "") : ajustes.tema) === it.valor ? "true" : "false");
+    if (it.radio === "cuenta") x.setAttribute("aria-checked", token && mismaCuenta(it.valor, token) ? "true" : "false");
+    else if (it.radio) x.setAttribute("aria-checked", (it.radio === "cantidad" ? porPagina : ajustes.tema) === it.valor ? "true" : "false");
     if (it.check === "interlineado") x.setAttribute("aria-checked", ajustes.interlineado ? "true" : "false");
     if (it.check === "agrupar") x.setAttribute("aria-checked", agrupar ? "true" : "false");
     if (it.check === "previa") x.setAttribute("aria-checked", vistaPrevia ? "true" : "false");
@@ -3272,9 +3307,12 @@ function contextoEn(lista, ev){
     setTimeout(() => window.close(), 300);
     return;
   }
+  let activa = null;
+  restaurarInicio();
   try {
     const g = JSON.parse(sessionStorage.getItem("sesiones") || "null");
-    if (g){ ["google", "ms"].forEach(k => { if (sesionViva(g[k])) sesiones[k] = g[k]; }); cuentaTipo = g.activa === "ms" ? "ms" : "google"; }
+    if (g && g.lista){ activa = g.lista[g.activa]; sesiones = g.lista.filter(sesionViva); }
+    else if (g) sesiones = [g[g.activa], g.google, g.ms].filter((t, i, l) => sesionViva(t) && l.indexOf(t) === i); // formato anterior
   } catch(e){}
   if (estado.startsWith("p.")){
     history.replaceState(null, "", location.pathname);
@@ -3285,7 +3323,7 @@ function contextoEn(lista, ev){
     recibirMs(vuelta, entrada).catch(e => { $("msgInicio").textContent = errorTexto(e); anunciar(errorTexto(e)); $("btnEntrarMs").focus(); });
     return;
   }
-  const guardada = sesiones[cuentaTipo] || sesiones.google || sesiones.ms;
+  const guardada = sesiones.includes(activa) ? activa : sesiones[0];
   if (guardada){ activarSesion(guardada); prepararCliente().catch(() => {}); arrancar(false); return; }
   prepararCliente().catch(e => { $("msgInicio").textContent = errorTexto(e); });
 })();
