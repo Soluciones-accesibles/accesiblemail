@@ -284,6 +284,17 @@ section.caja{max-width:900px;padding:16px}
 </dialog>
 
 <!-- ============ REDACTAR ============ -->
+<!-- Va antes del cuadro de redactar para que los avisos se lean aquí mientras esté abierto. -->
+<dialog id="dlgCerrarMensaje" aria-labelledby="tituloCerrarMensaje" aria-describedby="textoCerrarMensaje">
+  <h2 id="tituloCerrarMensaje">Cerrar el mensaje</h2>
+  <p id="textoCerrarMensaje"></p>
+  <div class="barra">
+    <button id="btnCerrarGuardar" type="button">Guardar borrador</button>
+    <button id="btnCerrarDescartar" type="button" class="sec">Descartar</button>
+    <button id="btnCerrarSeguir" type="button" class="sec">Seguir escribiendo (Esc)</button>
+  </div>
+  <p class="estadoDialogo" role="status" aria-live="polite"></p>
+</dialog>
 <dialog id="dlgRedactar" aria-labelledby="tituloRedactar">
   <form id="formRedactar" method="dialog" novalidate>
     <h2 id="tituloRedactar">Mensaje nuevo</h2>
@@ -316,7 +327,8 @@ section.caja{max-width:900px;padding:16px}
     <p id="errRedactar" class="error" role="alert"></p>
     <div class="barra">
       <button id="btnEnviar" type="button">Enviar (Control+Intro)</button>
-      <button id="btnCancelar" type="button" class="sec">Descartar</button>
+      <button id="btnGuardarBorrador" type="button" class="sec">Guardar borrador (Control+S)</button>
+      <button id="btnCancelar" type="button" class="sec">Cerrar (Esc)</button>
     </div>
   </form>
   <p class="estadoDialogo" role="status" aria-live="polite"></p>
@@ -385,7 +397,8 @@ section.caja{max-width:900px;padding:16px}
     <li>En Para, CC y CCO, escribe al menos 2 letras de un nombre o correo y haz una pausa: la app dice la primera sugerencia, tomada de tus contactos y de las personas a quienes ya escribiste. Intro la agrega; con flecha abajo y arriba eliges otra; Escape cierra las sugerencias. Después puedes escribir otro nombre para agregar más destinatarios.</li>
     <li>Archivo, Cambiar de cuenta: muestra tus cuentas por su dirección; elige una con Intro para pasar a ella. Ahí mismo puedes agregar otras de Gmail, Hotmail u Outlook. Pueden estar todas abiertas a la vez. Cerrar sesión quita de la lista la cuenta que estás usando.</li>
     <li>Archivo, Firma: escribe tus datos de contacto y se agregarán solos al final de tus mensajes. El cursor queda antes de la firma, listo para escribir. En cada mensaje puedes cambiarla o borrarla.</li>
-    <li>Control+Intro: enviar. Escape: descartar (pide confirmación si escribiste algo).</li>
+    <li>Control+Intro: enviar. Control+S: guardar el borrador y seguir escribiendo. Escape: cerrar; si escribiste algo, la app pregunta si quieres guardarlo como borrador, descartarlo o seguir escribiendo.</li>
+    <li>Para continuar un borrador, abre la carpeta Borradores y pulsa Intro sobre él. Al enviarlo, sale de Borradores. Para borrarlo, pulsa Supr en la lista.</li>
     <li>Si la sesión vence mientras escribes, no pierdes el mensaje: aparece ahí mismo un botón para volver a entrar. Después pulsa otra vez Enviar.</li>
   </ul>
   <h3>Búsqueda</h3>
@@ -655,7 +668,7 @@ async function api(ruta, opciones = {}){
   if (!r.ok){
     let detalle = r.status + "";
     try { const j = await r.json(); detalle = (j.error && j.error.message) || detalle; } catch(e){}
-    const error = new Error(traducirErrorGoogle(r.status, detalle));
+    const error = new Error(traducirErrorGoogle(r.status, detalle)); error.estado = r.status;
     error.limite = r.status === 429 || (r.status === 403 && /rate|quota/i.test(detalle)); // demasiados pedidos seguidos
     throw error;
   }
@@ -983,12 +996,54 @@ async function modificarMs(ids, agregar, quitar){
 
 /* ---------- Enviar ---------- */
 const GRANDE_MS = 2.5 * 1024 * 1024; // más que esto no cabe en un solo pedido
-async function enviarMs(c){
+function mensajeMs(c){
   const lista = l => l.map(d => ({emailAddress: d.nombre ? {name: d.nombre, address: d.correo} : {address: d.correo}}));
-  const mensaje = {subject: c.asunto, body: {contentType: "Text", content: c.cuerpo},
+  return {subject: c.asunto, body: {contentType: "Text", content: c.cuerpo},
     toRecipients: lista(c.para), ccRecipients: lista(c.cc), bccRecipients: lista(c.cco)};
-  const adjunto = a => ({"@odata.type": "#microsoft.graph.fileAttachment", name: a.nombre, contentType: a.tipo || "application/octet-stream", contentBytes: bytesAB64(a.bytes)});
+}
+function adjuntoMs(a){ return {"@odata.type": "#microsoft.graph.fileAttachment", name: a.nombre, contentType: a.tipo || "application/octet-stream", contentBytes: bytesAB64(a.bytes)}; }
+async function subirAdjuntosMs(ruta, adjuntos){
+  for (const a of adjuntos){
+    if (a.bytes.length <= GRANDE_MS){ await graph(ruta + "/attachments", {method: "POST", json: adjuntoMs(a)}); continue; }
+    const s = await graph(ruta + "/attachments/createUploadSession", {method: "POST", json: {AttachmentItem: {attachmentType: "file", name: a.nombre, size: a.bytes.length, contentType: a.tipo || "application/octet-stream"}}});
+    const trozo = 10 * 327680;
+    for (let k = 0; k < a.bytes.length; k += trozo){
+      const parte = a.bytes.subarray(k, k + trozo);
+      const r = await fetch(s.uploadUrl, {method: "PUT", headers: {"Content-Type": "application/octet-stream", "Content-Range": "bytes " + k + "-" + (k + parte.length - 1) + "/" + a.bytes.length}, body: parte});
+      if (!r.ok) throw errorMs(r.status, "", "no se pudo subir " + a.nombre);
+    }
+  }
+}
+// Crea el borrador o actualiza el que ya existe. Devuelve su id.
+async function guardarBorradorMs(c){
+  const nuevo = !c.borrador;
+  const id = !nuevo ? c.borrador.mid
+    : (c.responderA ? await graph("me/messages/" + idMs(c.responderA) + "/createReply", {method: "POST", json: {}}) : await graph("me/messages", {method: "POST", json: mensajeMs(c)})).id;
+  const ruta = "me/messages/" + idMs(id);
+  try {
+    if (!nuevo || c.responderA) await graph(ruta, {method: "PATCH", json: mensajeMs(c)});
+    if (nuevo) await subirAdjuntosMs(ruta, c.adjuntos);
+    else if (c.cambiaronAdjuntos){ // primero se suben los actuales y después se quitan los anteriores, para no perder ninguno si algo falla
+      const antes = (await graph(ruta + "/attachments?$select=id&$top=100")).value;
+      await subirAdjuntosMs(ruta, c.adjuntos);
+      for (const a of antes) await graph(ruta + "/attachments/" + encodeURIComponent(a.id), {method: "DELETE"});
+    }
+  } catch(e){
+    if (nuevo && token) graph(ruta, {method: "DELETE"}).catch(() => {}); // no dejar un borrador a medias
+    throw e;
+  }
+  return id;
+}
+async function enviarMs(c){
+  const mensaje = mensajeMs(c), adjunto = adjuntoMs;
   const total = c.adjuntos.reduce((s, a) => s + a.bytes.length, 0);
+  if (c.borrador){ // ya existe en Borradores: se pone al día y se envía ese mismo
+    try {
+      const id = await guardarBorradorMs(c);
+      await graph("me/messages/" + idMs(id) + "/send", {method: "POST"});
+      return;
+    } catch(e){ if (e.estado !== 404) throw e; } // si el borrador ya no existe, se envía como mensaje nuevo
+  }
   if (!c.responderA && total <= GRANDE_MS){
     await graph("me/sendMail", {method: "POST", json: {message: Object.assign(mensaje, {attachments: c.adjuntos.map(adjunto)}), saveToSentItems: true}});
     return;
@@ -998,16 +1053,7 @@ async function enviarMs(c){
   const ruta = "me/messages/" + encodeURIComponent(b.id);
   try {
     if (c.responderA) await graph(ruta, {method: "PATCH", json: mensaje});
-    for (const a of c.adjuntos){
-      if (a.bytes.length <= GRANDE_MS){ await graph(ruta + "/attachments", {method: "POST", json: adjunto(a)}); continue; }
-      const s = await graph(ruta + "/attachments/createUploadSession", {method: "POST", json: {AttachmentItem: {attachmentType: "file", name: a.nombre, size: a.bytes.length, contentType: a.tipo || "application/octet-stream"}}});
-      const trozo = 10 * 327680;
-      for (let k = 0; k < a.bytes.length; k += trozo){
-        const parte = a.bytes.subarray(k, k + trozo);
-        const r = await fetch(s.uploadUrl, {method: "PUT", headers: {"Content-Type": "application/octet-stream", "Content-Range": "bytes " + k + "-" + (k + parte.length - 1) + "/" + a.bytes.length}, body: parte});
-        if (!r.ok) throw errorMs(r.status, "", "no se pudo subir " + a.nombre);
-      }
-    }
+    await subirAdjuntosMs(ruta, c.adjuntos);
     await graph(ruta + "/send", {method: "POST"});
   } catch(e){
     if (token) graph(ruta, {method: "DELETE"}).catch(() => {}); // no dejar un borrador a medias
@@ -1603,6 +1649,7 @@ async function traducirMensaje(){
   if (!abierto){
     const m = mensajeSeleccionado();
     if (!m){ anunciar("No hay ningún mensaje seleccionado."); return; }
+    if (esBorrador(m)){ anunciar(AVISO_BORRADOR); return; }
     await abrirMensaje(m.id);
     if (!abierto) return;
   }
@@ -1680,6 +1727,7 @@ async function abrirMensaje(id){
     const contenido = {texto: "", html: "", adjuntos: []};
     recorrerPartes(m.payload, contenido);
     m.contenido = contenido;
+    if (esBorrador(m)){ await continuarBorrador(m); return; }
     abierto = m; formatoHTML = false;
     $("btnNoSpam").hidden = !(m.labelIds || []).includes("SPAM");
     $("btnArchivar").hidden = !(m.labelIds || []).includes("INBOX");
@@ -1994,6 +2042,7 @@ async function accion(nombre){
   if (!m && nombre !== "nuevo"){ anunciar("No hay ningún mensaje seleccionado."); return; }
   // Sobre una conversación de la lista, la acción vale para todos sus mensajes; con un mensaje abierto, solo para ese.
   const ids = idsDeFila(m); const conv = !!m.hilo;
+  if (["responder", "todos", "reenviar"].includes(nombre) && esBorrador(m)){ anunciar(AVISO_BORRADOR); return; }
   try {
     switch (nombre){
       case "responder": return prepararRespuesta("responder");
@@ -2104,18 +2153,19 @@ function abrirRedaccion(datos){
   redaccion = datos || {tipo: "nuevo"};
   const firma = leerFirma();
   // La firma va antes del mensaje citado. Forma parte del cuerpo inicial, así que por sí sola no cuenta como texto escrito.
-  if (firma.texto && (redaccion.tipo === "nuevo" ? firma.nuevos : firma.respuestas)) redaccion.cuerpo = "\n\n-- \n" + firma.texto + (redaccion.cuerpo || "");
+  if (firma.texto && redaccion.tipo !== "borrador" && (redaccion.tipo === "nuevo" ? firma.nuevos : firma.respuestas)) redaccion.cuerpo = "\n\n-- \n" + firma.texto + (redaccion.cuerpo || "");
   adjuntosNuevos = [];
-  $("tituloRedactar").textContent = {nuevo: "Mensaje nuevo", responder: "Responder", todos: "Responder a todos", reenviar: "Reenviar"}[redaccion.tipo];
+  $("tituloRedactar").textContent = {nuevo: "Mensaje nuevo", responder: "Responder", todos: "Responder a todos", reenviar: "Reenviar", borrador: "Continuar el borrador"}[redaccion.tipo];
   $("inpPara").value = redaccion.para || "";
   $("inpCc").value = redaccion.cc || "";
-  $("inpCco").value = "";
+  $("inpCco").value = redaccion.cco || "";
   $("inpAsunto").value = redaccion.asunto || "";
   $("txtCuerpo").value = redaccion.cuerpo || "";
   $("txtCuerpo").setSelectionRange(0, 0); // al entrar con Tab se escribe antes de la firma
   $("inpArchivos").value = "";
   $("errRedactar").textContent = ""; avisoContactosDado = false;
   pintarAdjuntosRedaccion();
+  redaccion.huella = huellaRedaccion(); // para saber al cerrar si hay algo sin guardar
   $("dlgRedactar").showModal();
   if (redaccion.tipo === "reenviar" || !redaccion.para) $("inpPara").focus();
   else if (redaccion.tipo === "nuevo") $("inpAsunto").focus();
@@ -2255,14 +2305,9 @@ async function enviar(){
   enviando = true; $("btnEnviar").disabled = true;
   anunciar("Enviando…");
   try {
-    const adjuntos = [];
-    for (const a of ((redaccion && redaccion.adjuntosOriginales) || [])){
-      adjuntos.push({nombre: a.nombre, tipo: a.tipo, bytes: await obtenerBytesAdjunto(redaccion.idOriginal, a)});
-    }
-    for (const f of adjuntosNuevos) adjuntos.push({nombre: f.name, tipo: f.type, bytes: await leerArchivo(f)});
-    const total = adjuntos.reduce((s, a) => s + a.bytes.length, 0);
-    if (total > LIMITE_ADJUNTOS) throw new Error("Los adjuntos suman " + tamano(total) + "; el máximo es 25 MB. Quita alguno o compártelo como enlace.");
-    if (token && token.ms) await enviarMs({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos, responderA: redaccion.idRespondido});
+    const adjuntos = await reunirAdjuntos();
+    if (token && token.ms) await enviarMs({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos, responderA: redaccion.idRespondido,
+      borrador: redaccion.borrador, cambiaronAdjuntos: cambiaronAdjuntos()});
     else {
     const mime = construirMime({para, cc, cco, asunto, cuerpo: $("txtCuerpo").value, adjuntos,
       inReplyTo: redaccion.inReplyTo, references: redaccion.references});
@@ -2270,25 +2315,112 @@ async function enviar(){
     const raw = textoAB64Url(mime);
     const datos = {raw};
     if (redaccion.threadId) datos.threadId = redaccion.threadId;
-    await api("messages/send", {method: "POST", json: datos});
+    const b = redaccion.borrador;
+    if (b) await api("drafts/send", {method: "POST", json: {id: b.did, message: datos}}).catch(e => {
+      if (e.estado !== 404) throw e; // si el borrador ya no existe, se envía como mensaje nuevo
+      return api("messages/send", {method: "POST", json: datos});
+    });
+    else await api("messages/send", {method: "POST", json: datos});
     }
     para.concat(cc, cco).forEach(d => aprender(d, 1)); rehacerContactos();
-    cerrarRedaccion(true);
-    anunciar("Mensaje enviado.");
+    terminarRedaccion("Mensaje enviado.");
   } catch(e){
     err.textContent = "No se envió: " + errorTexto(e);
     if (token) anunciar("No se envió el mensaje.");
   } finally { enviando = false; $("btnEnviar").disabled = false; }
 }
 
-function hayContenido(){
-  const t = $("txtCuerpo").value.trim();
-  if (adjuntosNuevos.length) return true;
-  if (redaccion.tipo === "nuevo" && (($("inpPara").value.trim() !== (redaccion.para || "").trim()) || $("inpAsunto").value.trim())) return true;
-  return !!(t && t !== (redaccion.cuerpo || "").trim());
+/* ---------- Borradores ---------- */
+const AVISO_BORRADOR = "Es un borrador. Pulsa Intro para continuar escribiéndolo.";
+function esBorrador(m){ const l = (m && m.labelIds) || []; return l.includes("DRAFT") && !l.includes("TRASH"); }
+function listaAdjuntosActual(){ return ((redaccion && redaccion.adjuntosOriginales) || []).concat(adjuntosNuevos); }
+function huellaRedaccion(){ return {texto: JSON.stringify(["inpPara", "inpCc", "inpCco", "inpAsunto", "txtCuerpo"].map(id => $(id).value)), adjuntos: listaAdjuntosActual()}; }
+function cambiaronAdjuntos(){
+  const antes = redaccion.huella.adjuntos, ahora = listaAdjuntosActual();
+  return antes.length !== ahora.length || ahora.some((a, i) => a !== antes[i]);
 }
+// Los bytes ya leídos se conservan: al volver a guardar, Gmail reemplaza el borrador y los adjuntos del anterior dejan de existir.
+const bytesLeidos = new WeakMap();
+async function reunirAdjuntos(){
+  const adjuntos = [];
+  for (const a of listaAdjuntosActual()){
+    const propio = a instanceof File;
+    if (!bytesLeidos.has(a)) bytesLeidos.set(a, propio ? await leerArchivo(a) : await obtenerBytesAdjunto(redaccion.idOriginal, a));
+    adjuntos.push({nombre: propio ? a.name : a.nombre, tipo: propio ? a.type : a.tipo, bytes: bytesLeidos.get(a)});
+  }
+  const total = adjuntos.reduce((s, a) => s + a.bytes.length, 0);
+  if (total > LIMITE_ADJUNTOS) throw new Error("Los adjuntos suman " + tamano(total) + "; el máximo es 25 MB. Quita alguno o compártelo como enlace.");
+  return adjuntos;
+}
+// Gmail identifica el borrador con un código distinto al del mensaje que contiene.
+async function buscarBorradorGmail(mid){
+  for (let pagina = ""; ;){
+    const r = await api("drafts?maxResults=500" + (pagina ? "&pageToken=" + encodeURIComponent(pagina) : ""));
+    const d = (r.drafts || []).find(x => x.message && x.message.id === mid);
+    if (d) return d.id;
+    if (!(pagina = r.nextPageToken)) throw new Error("No se encontró el borrador; puede que ya se haya enviado o borrado. Pulsa A para actualizar la lista.");
+  }
+}
+async function continuarBorrador(m){
+  const sesion = token;
+  const did = token.ms ? "" : await buscarBorradorGmail(m.id);
+  if (token !== sesion) return;
+  const c = m.contenido;
+  anunciar("");
+  abrirRedaccion({tipo: "borrador", para: cabecera(m, "To"), cc: cabecera(m, "Cc"), cco: cabecera(m, "Bcc"), asunto: cabecera(m, "Subject"),
+    cuerpo: (c.texto || htmlATexto(c.html || "")).replace(/\r\n/g, "\n"), idOriginal: m.id, adjuntosOriginales: c.adjuntos.slice(),
+    threadId: m.threadId, inReplyTo: cabecera(m, "In-Reply-To"), references: cabecera(m, "References"), borrador: {mid: m.id, did}});
+}
+// Devuelve true si se guardó.
+async function guardarBorrador(cerrar){
+  if (enviando) return false;
+  const err = $("errRedactar"); err.textContent = "";
+  const malas = [];
+  const direcciones = id => separarDirecciones($(id).value).filter(d => correoValido(d.correo) || !malas.push(d.correo));
+  const c = {para: direcciones("inpPara"), cc: direcciones("inpCc"), cco: direcciones("inpCco"), asunto: $("inpAsunto").value.trim(), cuerpo: $("txtCuerpo").value};
+  // Una dirección a medio escribir no se puede guardar; se avisa en vez de perderla en silencio.
+  if (malas.length){ err.textContent = "No se guardó el borrador: esta dirección no es válida: " + malas[0] + ". Corrígela o bórrala."; $("inpPara").focus(); return false; }
+  enviando = true; $("btnEnviar").disabled = true;
+  anunciar("Guardando el borrador…");
+  const r = redaccion, huella = huellaRedaccion();
+  try {
+    c.adjuntos = await reunirAdjuntos();
+    if (token && token.ms){
+      const mid = await guardarBorradorMs(Object.assign(c, {responderA: r.idRespondido, borrador: r.borrador, cambiaronAdjuntos: cambiaronAdjuntos()}));
+      r.borrador = {mid, did: ""};
+    } else {
+      const message = {raw: textoAB64Url(construirMime(Object.assign(c, {inReplyTo: r.inReplyTo, references: r.references})))};
+      if (r.threadId) message.threadId = r.threadId;
+      const crear = () => api("drafts", {method: "POST", json: {message}});
+      const d = r.borrador ? await api("drafts/" + r.borrador.did, {method: "PUT", json: {message}}).catch(e => { if (e.estado !== 404) throw e; return crear(); }) : await crear();
+      r.borrador = {mid: d.message.id, did: d.id};
+    }
+    r.huella = huella; r.guardado = true;
+    if (cerrar) terminarRedaccion("Borrador guardado."); else anunciar("Borrador guardado.");
+    return true;
+  } catch(e){
+    err.textContent = "No se guardó el borrador: " + errorTexto(e);
+    return false;
+  } finally { enviando = false; $("btnEnviar").disabled = false; }
+}
+// Cierra el cuadro y, si se está en Borradores, vuelve a leer la carpeta porque lo guardado o enviado la cambió.
+function terminarRedaccion(aviso){
+  cerrarRedaccion(true);
+  if (carpetaActual.id === "DRAFT" && !carpetaActual.q && $("vistaContactos").hidden) abrirCarpeta(carpetaActual, true, aviso + " ");
+  else anunciar(aviso);
+}
+window.addEventListener("beforeunload", ev => { if ($("dlgRedactar").open && hayContenido()){ ev.preventDefault(); ev.returnValue = ""; } });
+
+function hayContenido(){ return redaccion.huella.texto !== huellaRedaccion().texto || cambiaronAdjuntos(); }
 function cerrarRedaccion(forzar){
-  if (!forzar && hayContenido() && !confirm("¿Descartar este mensaje?")) return false;
+  if (!forzar && enviando) return false;
+  if (!forzar && hayContenido()){
+    $("textoCerrarMensaje").textContent = redaccion.borrador ? "Hay cambios sin guardar. Si los descartas, queda el borrador como estaba la última vez que se guardó." : "¿Qué quieres hacer con lo que escribiste?";
+    $("btnCerrarDescartar").textContent = redaccion.borrador ? "Descartar los cambios" : "Descartar el mensaje";
+    $("dlgCerrarMensaje").showModal(); $("btnCerrarGuardar").focus();
+    return false;
+  }
+  if (!forzar && redaccion.guardado){ terminarRedaccion(""); return true; }
   $("dlgRedactar").close();
   cerrarSugerencias();
   if (focoAntesDeRedactar && document.contains(focoAntesDeRedactar)) focoAntesDeRedactar.focus();
@@ -2792,7 +2924,14 @@ $("inpArchivos").addEventListener("change", ev => {
 $("btnEnviar").addEventListener("click", enviar);
 $("btnCancelar").addEventListener("click", () => cerrarRedaccion(false));
 $("dlgRedactar").addEventListener("cancel", ev => { ev.preventDefault(); if (!combo) cerrarRedaccion(false); });
-$("dlgRedactar").addEventListener("keydown", ev => { if (ev.key === "Enter" && ev.ctrlKey){ ev.preventDefault(); enviar(); } });
+$("dlgRedactar").addEventListener("keydown", ev => {
+  if (ev.key === "Enter" && ev.ctrlKey){ ev.preventDefault(); enviar(); }
+  else if (ev.ctrlKey && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "s"){ ev.preventDefault(); guardarBorrador(false); }
+});
+$("btnGuardarBorrador").addEventListener("click", () => guardarBorrador(false));
+$("btnCerrarGuardar").addEventListener("click", () => { $("dlgCerrarMensaje").close(); guardarBorrador(true); });
+$("btnCerrarDescartar").addEventListener("click", () => { $("dlgCerrarMensaje").close(); if (redaccion.guardado) terminarRedaccion("Cambios descartados."); else { cerrarRedaccion(true); anunciar(redaccion.borrador ? "Cambios descartados." : "Mensaje descartado."); } });
+$("btnCerrarSeguir").addEventListener("click", () => $("dlgCerrarMensaje").close()); // el navegador devuelve el foco a donde estaba
 $("dlgAyuda").addEventListener("close", () => { const op = opciones()[indiceActual()]; if (op && !$("app").hidden) op.focus(); });
 ["inpPara", "inpCc", "inpCco"].forEach(id => prepararCombo($(id)));
 
@@ -3158,19 +3297,20 @@ function opcionesContextoMensaje(){
   const enPapelera = ids.every(id => etiquetasDe(id).includes("TRASH"));
   const esSpam = carpetaActual.id === "SPAM" || l.includes("SPAM");
   return [
-    {t: "Abrir", a: "Intro", f: () => abrirMensaje(m.id)},
+    {t: esBorrador(m) ? "Continuar el borrador" : "Abrir", a: "Intro", f: () => abrirMensaje(m.id)},
     ...(filaConversacion(m) ? [{t: filaConversacion(m).hilo.expandido ? "Contraer conversación" : "Expandir conversación", f: () => alternarConversacion()}] : []),
     ...(esSpam ? [{t: "No es spam, mover a Recibidos" + marc, f: () => accion("nospam")}] : []),
-    {t: "Responder", a: "R", f: () => accion("responder")},
-    {t: "Responder a todos", a: "T", f: () => accion("todos")},
-    {t: "Reenviar", a: "F", f: () => accion("reenviar")},
+    ...(esBorrador(m) ? [] : [
+      {t: "Responder", a: "R", f: () => accion("responder")},
+      {t: "Responder a todos", a: "T", f: () => accion("todos")},
+      {t: "Reenviar", a: "F", f: () => accion("reenviar")}]),
     "-",
-    ...(!esSpam && planRecibidos(ids).todos.length ? [{t: "Mover a Recibidos" + marc, f: () => accion("recibidos")}] : []),
+    ...(!esSpam && !esBorrador(m) && planRecibidos(ids).todos.length ? [{t: "Mover a Recibidos" + marc, f: () => accion("recibidos")}] : []),
     ...(enRecibidos ? [{t: "Archivar" + marc, a: "E", f: () => accion("archivar")}] : []),
     ...(enPapelera ? [] : [{t: "Enviar a la papelera" + marc, a: "Supr", f: () => accion("papelera")}]),
     {t: l.includes("UNREAD") ? "Marcar como leído" : "Marcar como no leído", a: "U", f: () => accion("noleido")},
     {t: l.includes("STARRED") ? "Quitar destacado" : "Destacar", a: "S", f: () => accion("destacar")},
-    {t: "Traducir al español", a: "I", f: () => traducirMensaje()},
+    ...(esBorrador(m) ? [] : [{t: "Traducir al español", a: "I", f: () => traducirMensaje()}]),
     "-",
     {t: marcados.has(m.id) ? (m.hilo ? "Desmarcar esta conversación" : "Desmarcar este mensaje") : (m.hilo ? "Marcar esta conversación" : "Marcar este mensaje"), a: "Espacio", f: () => alternarMarca()},
     {t: "Marcar todos", a: "Ctrl+A", f: () => marcarTodos()},
