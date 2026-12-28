@@ -362,6 +362,7 @@ section.caja{max-width:900px;padding:16px}
   <ul>
     <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
     <li>De cada mensaje se lee el remitente, el asunto, la fecha y las primeras líneas del contenido. Para no escuchar esas líneas, desactiva «Vista previa del contenido» en el menú Ver.</li>
+    <li>F9: renovar la sesión de Gmail por una hora más, desde cualquier parte de la app. La app avisa 5 minutos antes de que venza. Se abre una ventana de Google que normalmente se cierra sola, y sigues donde estabas. Con Hotmail y Outlook no hace falta.</li>
     <li>Correo nuevo: la app revisa Recibidos cada minuto, dice de quién es lo que llegó y lo agrega al principio de la lista, sin moverte de donde estás. Mientras escribes un mensaje no interrumpe. Solo revisa la cuenta que estás usando. En el menú Ver puedes desactivarlo o pedir también notificaciones de Windows, para enterarte cuando estás en otra ventana con la app abierta.</li>
     <li>Intro u O: abrir el mensaje.</li>
     <li>Los correos de una misma cadena se agrupan en una sola línea, que dice cuántos mensajes tiene. Intro la abre en el primer mensaje sin leer o, si ya leíste todo, en el más reciente. Flecha derecha la expande para ver sus mensajes uno por uno; flecha izquierda la contrae.</li>
@@ -400,7 +401,7 @@ section.caja{max-width:900px;padding:16px}
     <li>Archivo, Firma: escribe tus datos de contacto y se agregarán solos al final de tus mensajes. El cursor queda antes de la firma, listo para escribir. En cada mensaje puedes cambiarla o borrarla.</li>
     <li>Control+Intro: enviar. Control+S: guardar el borrador y seguir escribiendo. Escape: cerrar; si escribiste algo, la app pregunta si quieres guardarlo como borrador, descartarlo o seguir escribiendo.</li>
     <li>Para continuar un borrador, abre la carpeta Borradores y pulsa Intro sobre él. Al enviarlo, sale de Borradores. Para borrarlo, pulsa Supr en la lista.</li>
-    <li>Si la sesión vence mientras escribes, no pierdes el mensaje: aparece ahí mismo un botón para volver a entrar. Después pulsa otra vez Enviar.</li>
+    <li>Si la sesión vence mientras escribes, no pierdes el mensaje: aparece ahí mismo un botón para volver a entrar; también puedes pulsar F9. Después pulsa otra vez Enviar.</li>
   </ul>
   <h3>Búsqueda</h3>
   <p>Funciona igual en Gmail, Hotmail y Outlook, por ejemplo: de:maria, para:juan, asunto:informe, has:attachment, is:unread, after:2026/12/01.</p>
@@ -558,11 +559,16 @@ async function prepararCliente(){
     client_id: id,
     scope: PERMISOS.join(" "),
     callback: recibirToken,
-    error_callback: e => anunciar("No se completó el inicio de sesión: " + (e && e.type === "popup_closed" ? "se cerró la ventana de Google." : (e && e.message) || "error desconocido."))
+    error_callback: e => {
+      const que = renovando ? "No se renovó la sesión: " : "No se completó el inicio de sesión: ", tipo = e && e.type;
+      renovando = null;
+      anunciar(que + (tipo === "popup_closed" ? "se cerró la ventana de Google." : tipo === "popup_failed_to_open" ? "el navegador bloqueó la ventana de Google. Permite las ventanas emergentes para esta página." : (e && e.message) || "error desconocido."));
+    }
   });
 }
 
 function recibirToken(resp){
+  if (renovando){ const r = renovando; renovando = null; terminarRenovacion(resp, r); return; }
   if (resp.error){ anunciar("Google rechazó el inicio de sesión: " + resp.error); return; }
   if (!google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[0])){
     anunciar("Falta el permiso de Gmail. Vuelve a entrar y marca todas las casillas de permisos.");
@@ -587,7 +593,55 @@ function entrar(){
   otraCuenta = false;
   entrarGoogle({prompt: ""});
 }
+/* Google da permisos de una hora y a una página sin servidor no le deja renovarlos en segundo plano.
+   Con F9 se renueva desde donde se esté: la ventana de Google suele cerrarse sola y no se pierde el lugar. */
+let renovando = null; // {sesion, despues} mientras la ventana de Google está abierta para renovar
+let avisoSesion = ""; // último aviso dado, para no repetirlo
+const AVISO_VENCIDA = "La sesión de Google venció. Pulsa F9 para renovarla sin salir de aquí.";
+function vencida(){ return !!token && !token.ms && Date.now() > token.vence; }
+function renovarSesion(despues){
+  if (btnReentrar.isConnected){ btnReentrar.click(); return; }
+  if (!token){ anunciar("Primero inicia sesión."); return; }
+  if (token.ms){ anunciar("La sesión de Outlook se renueva sola; no hace falta hacer nada."); return; }
+  const sesion = token;
+  const pedir = () => { if (!clienteToken) return; renovando = {sesion, despues}; clienteToken.requestAccessToken({prompt: "", login_hint: miCorreo}); };
+  anunciar("Renovando la sesión…");
+  if (clienteToken) pedir(); else prepararCliente().then(pedir).catch(e => anunciar(errorTexto(e)));
+}
+async function terminarRenovacion(resp, {sesion, despues}){
+  if (resp.error){ anunciar("Google no renovó la sesión: " + resp.error); return; }
+  if (!google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISOS[0])){ anunciar("No se renovó la sesión: falta el permiso de Gmail. Pulsa F9 otra vez y marca todas las casillas."); return; }
+  try {
+    const r = await fetch(GMAIL + "profile", {headers: {Authorization: "Bearer " + resp.access_token}});
+    if (!r.ok) throw new Error(traducirErrorGoogle(r.status, ""));
+    const correo = (await r.json()).emailAddress;
+    if (sesion.correo && correo.toLowerCase() !== sesion.correo.toLowerCase()){
+      anunciar("No se renovó la sesión: elegiste otra cuenta, " + correo + ". Pulsa F9 otra vez y elige " + sesion.correo + "."); return;
+    }
+  } catch(e){ anunciar("No se renovó la sesión: " + errorTexto(e)); return; }
+  // Se actualiza la misma sesión, así la lista, el mensaje abierto y lo escrito quedan como estaban.
+  Object.assign(sesion, {valor: resp.access_token, vence: Date.now() + (resp.expires_in - 60) * 1000, borrar: google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)});
+  guardarSesiones(); avisoSesion = "";
+  if (token !== sesion) return;
+  if (despues){ despues(); return; }
+  // Al cerrarse la ventana de Google, NVDA lee dónde quedó el foco; el aviso espera a que termine de cambiar.
+  setTimeout(() => { anunciar("Sesión renovada por una hora."); }, 700);
+}
+function vigilarSesion(){
+  if (!token || token.ms || renovando || ($("app").hidden && $("vistaContactos").hidden)) return;
+  const falta = token.vence - Date.now(), fase = falta <= 0 ? "vencida" : falta < 300000 ? "pronto" : "";
+  const clave = fase && fase + token.vence;
+  if (!fase || clave === avisoSesion) return;
+  avisoSesion = clave;
+  avisar(fase === "pronto" ? "La sesión de Google vence en menos de 5 minutos. Pulsa F9 para renovarla." : AVISO_VENCIDA);
+}
+setInterval(vigilarSesion, 20000);
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "F9" || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey) return;
+  ev.preventDefault(); ev.stopPropagation(); if (!ev.repeat) renovarSesion();
+}, true);
 function entrarGoogle(como){
+  renovando = null;
   if (!clienteToken){ prepararCliente().then(() => clienteToken && clienteToken.requestAccessToken(como)).catch(e => anunciar(errorTexto(e))); return; }
   clienteToken.requestAccessToken(como);
 }
@@ -598,6 +652,7 @@ const btnReentrar = document.createElement("button");
 btnReentrar.type = "button"; btnReentrar.id = "btnReentrar"; btnReentrar.textContent = "Volver a entrar con Google";
 btnReentrar.addEventListener("click", () => {
   if (cuentaTipo === "ms"){ reentrarMs().catch(e => anunciar(errorTexto(e))); return; }
+  renovando = null;
   const pedir = () => clienteToken && clienteToken.requestAccessToken({prompt: "", login_hint: miCorreo});
   if (clienteToken) pedir(); else prepararCliente().then(pedir).catch(e => anunciar(errorTexto(e)));
 });
@@ -659,6 +714,8 @@ function salir(){
 /* ===================== API ===================== */
 async function api(ruta, opciones = {}){
   if (token && token.ms) return apiMs(ruta, opciones);
+  // Si solo pasó la hora, no se saca a la persona de donde está. Con un cuadro abierto aparece ahí el botón para volver a entrar.
+  if (vencida() && !document.querySelector("dialog[open] .barra")) throw new Error(AVISO_VENCIDA);
   if (!token || Date.now() > token.vence)throw new Error(sesionVencida());
   const sesion = token;
   const url = ruta.startsWith("http") ? ruta : GMAIL + ruta;
@@ -1216,16 +1273,12 @@ const META_LISTA = "?format=metadata&metadataHeaders=From&metadataHeaders=To&met
 const TITULO = document.title;
 let avisarNuevos = true, avisarWindows = false;
 try { avisarNuevos = localStorage.getItem("avisarNuevos") !== "no"; avisarWindows = localStorage.getItem("avisarWindows") === "si"; } catch(e){}
-let vigilancia = null, revisando = false; // vigilancia: {sesion, vistos, fecha, vencida}
+let vigilancia = null, revisando = false; // vigilancia: {sesion, vistos, fecha}
 
 async function revisarNuevos(){
   if (!avisarNuevos || !token || revisando || cargandoPagina || enviando || $("app").hidden && $("vistaContactos").hidden || document.querySelector("dialog[open]")) return;
   const sesion = token;
-  // Con la sesión de Google vencida no se pregunta al servidor: eso sacaría a la persona de lo que está leyendo.
-  if (!sesion.ms && Date.now() > sesion.vence){
-    if (vigilancia && !vigilancia.vencida){ vigilancia.vencida = true; avisar("La sesión de Google venció y ya no se revisa el correo nuevo. Pulsa A para volver a entrar."); }
-    return;
-  }
+  if (vencida()) return;
   revisando = true;
   try {
     const r = await api("messages?labelIds=INBOX&maxResults=15");
@@ -1456,6 +1509,7 @@ function ponerTextoMas(){ $("btnMas").textContent = "Cargar " + porPagina + (lis
 
 /* ===================== LISTA DE MENSAJES ===================== */
 async function abrirCarpeta(carpeta, enfocar, aviso){
+  if (vencida()){ anunciar((aviso || "") + AVISO_VENCIDA); return; } // antes de vaciar la lista que se está viendo
   carpetaActual = carpeta;
   siguientePagina = null; hilos = []; mensajes = []; marcados.clear(); listaAgrupada = agrupar;
   $("lista").innerHTML = "";
@@ -2984,6 +3038,7 @@ $("dlgContacto").addEventListener("close", () => { if (!$("vistaContactos").hidd
 
 /* ===================== OTROS BOTONES ===================== */
 function actualizar(){
+  if (vencida()){ renovarSesion(actualizar); return; }
   if (!$("vistaContactos").hidden){ cargarLibreta(true); return; }
   cargarCarpetas().catch(() => {});
   abrirCarpeta(carpetaActual, true);
@@ -3093,6 +3148,7 @@ const MENUS = [
   {nombre: "Archivo", items: [
     {t: "Mensaje nuevo", a: "N", f: requiereSesion(() => abrirRedaccion())},
     {t: "Actualizar", a: "A", f: requiereSesion(() => actualizar())},
+    {t: "Renovar la sesión de Google", a: "F9", f: requiereSesion(() => renovarSesion())},
     "-",
     {t: "Cambiar de cuenta", sub: itemsCuentas},
     {t: "Firma", f: requiereSesion(() => abrirFirma())},
