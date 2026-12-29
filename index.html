@@ -134,6 +134,8 @@ section.caja{max-width:900px;padding:16px}
     <button id="btnEntrar" type="button">Entrar con Google (Gmail)</button>
     <button id="btnEntrarMs" type="button">Entrar con Microsoft (Hotmail, Outlook)</button>
   </div>
+  <p><a href="presentacion.html" target="_blank" rel="noopener">Qué es Accesiblemail</a></p>
+  <p><a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a></p>
 
   <h3>ID de cliente de Google</h3>
   <p>Solo hace falta para Gmail. Este código se obtiene una sola vez en Google Cloud (ver la guía más abajo). Si ya está guardado, no hace falta tocarlo.</p>
@@ -348,6 +350,17 @@ section.caja{max-width:900px;padding:16px}
   <div class="barra">
     <button id="btnConfirmarVaciar" type="button">Borrar para siempre</button>
     <button id="btnCancelarVaciar" type="button" class="sec">Cancelar (Esc)</button>
+  </div>
+  <p class="estadoDialogo" role="status" aria-live="polite"></p>
+</dialog>
+
+<!-- ============ TRADUCIR CON GOOGLE ============ -->
+<dialog id="dlgTraducir" aria-labelledby="tituloTraducir" aria-describedby="textoTraducir">
+  <h2 id="tituloTraducir">Traducir con Google Traductor</h2>
+  <p id="textoTraducir">Este navegador no tiene traductor propio. Para traducir, se enviará el texto de este correo a Google Traductor. ¿Continuar?</p>
+  <div class="barra">
+    <button id="btnTraducirEnviar" type="button">Enviar y traducir</button>
+    <button id="btnTraducirCancelar" type="button" class="sec">Cancelar (Esc)</button>
   </div>
   <p class="estadoDialogo" role="status" aria-live="polite"></p>
 </dialog>
@@ -1808,6 +1821,14 @@ async function detectarIdioma(texto){
     return (r && r[0] && r[0].detectedLanguage) || "en";
   } catch(e){ return "en"; }
 }
+let textoATraducir = "";
+$("btnTraducirEnviar").addEventListener("click", () => {
+  const texto = textoATraducir; $("dlgTraducir").close();
+  window.open("https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(texto.slice(0, 4500)), "_blank", "noopener");
+  anunciar("Se abrió Google Traductor en una ventana nueva" + (texto.length > 4500 ? " con el comienzo del mensaje." : "."));
+});
+$("btnTraducirCancelar").addEventListener("click", () => $("dlgTraducir").close());
+$("dlgTraducir").addEventListener("close", () => { textoATraducir = ""; });
 async function traducirMensaje(){
   if (!abierto){
     const m = mensajeSeleccionado();
@@ -1820,9 +1841,8 @@ async function traducirMensaje(){
   const texto = textoVisibleCuerpo();
   if (!texto){ anunciar("El mensaje no tiene texto para traducir."); return; }
   if (!("Translator" in self)){
-    const url = "https://translate.google.com/?sl=auto&tl=es&op=translate&text=" + encodeURIComponent(texto.slice(0, 4500));
-    window.open(url, "_blank", "noopener");
-    anunciar("Este navegador no tiene traductor integrado. Se abrió Google Traductor en una pestaña nueva" + (texto.length > 4500 ? " con el comienzo del mensaje." : "."));
+    // El texto saldría de la computadora: se pregunta antes de enviarlo.
+    textoATraducir = texto; $("dlgTraducir").showModal(); $("btnTraducirEnviar").focus();
     return;
   }
   anunciar("Traduciendo…");
@@ -3246,6 +3266,7 @@ const MENUS = [
   ]},
   {nombre: "Ayuda", items: [
     {t: "Atajos de teclado", a: "?", f: () => abrirAyuda()},
+    {t: "Política de privacidad", f: () => window.open("privacidad.html", "_blank", "noopener")},
     {t: "Acerca de Accesiblemail", f: acercaDe}
   ]}
 ];
