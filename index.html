@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Accesiblemail</title>
+<meta name="description" content="Cliente de correo ligero y accesible para Gmail, Hotmail y Outlook.">
+<meta name="theme-color" content="#0b4fa3">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
 <link rel="preconnect" href="https://gmail.googleapis.com" crossorigin>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
@@ -358,6 +363,8 @@ section.caja{max-width:900px;padding:16px}
     <li>Ver, Mostrar correos: elige si se cargan 25, 50, 100 o 200 correos cada vez. Flecha derecha o Intro abre el submenú; flecha izquierda o Escape lo cierra. La app recuerda tu elección.</li>
     <li>Tamaño de letra: + aumentar, - reducir, 0 tamaño normal (fuera de un campo de texto).</li>
   </ul>
+  <h3>Instalar la app</h3>
+  <p>Archivo, Instalar Accesiblemail en la computadora: la app queda en el menú Inicio de Windows y se abre en su propia ventana. Tus correos siguen en línea; no se descargan. Necesita Chrome o Edge.</p>
   <h3>En la lista</h3>
   <ul>
     <li>Flechas arriba y abajo: moverse entre mensajes. Inicio y Fin: primero y último. Re Pág y Av Pág: de 10 en 10.</li>
@@ -3144,6 +3151,20 @@ function acercaDe(){
   anunciar("Accesiblemail, cliente de correo ligero y accesible. Soluciones Accesibles. Lee tu correo de Gmail, Hotmail y Outlook en línea, sin descargarlo a la computadora. Contacto: solucionesaccesibles@hotmail.com");
 }
 
+/* ===================== INSTALAR ===================== */
+let ofertaInstalar = null; // la da Chrome o Edge cuando la app se puede instalar y aún no lo está
+window.addEventListener("beforeinstallprompt", ev => { ev.preventDefault(); ofertaInstalar = ev; });
+window.addEventListener("appinstalled", () => { ofertaInstalar = null; anunciar("Accesiblemail quedó instalada. La encontrarás en el menú Inicio de Windows."); });
+async function instalarApp(){
+  if (matchMedia("(display-mode: standalone)").matches){ anunciar("Ya estás usando la app instalada."); return; }
+  if (!ofertaInstalar){ anunciar("El navegador no ofrece instalarla ahora. Puede que ya esté instalada: búscala en el menú Inicio de Windows. Si no está, abre esta página en Chrome o Edge."); return; }
+  const o = ofertaInstalar; ofertaInstalar = null; // cada oferta sirve una sola vez
+  o.prompt();
+  const {outcome} = await o.userChoice;
+  if (outcome !== "accepted") anunciar("No se instaló.");
+}
+if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
+
 const MENUS = [
   {nombre: "Archivo", items: [
     {t: "Mensaje nuevo", a: "N", f: requiereSesion(() => abrirRedaccion())},
@@ -3153,6 +3174,7 @@ const MENUS = [
     {t: "Cambiar de cuenta", sub: itemsCuentas},
     {t: "Firma", f: requiereSesion(() => abrirFirma())},
     {t: "Ajustes", f: abrirAjustes},
+    {t: "Instalar Accesiblemail en la computadora", f: () => instalarApp()},
     {t: "Cerrar sesión", f: requiereSesion(() => salir())}
   ]},
   {nombre: "Mensaje", items: [
