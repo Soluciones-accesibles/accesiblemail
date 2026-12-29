@@ -111,7 +111,6 @@ button,input,textarea,#lista,dialog,.sugerencias{border-width:var(--grosor) !imp
 .menu [aria-checked="false"]::before{content:"\00a0\00a0\00a0"}
 .atajo{float:right;margin-left:2em;opacity:.8}
 .error{color:var(--error)}
-#guia ol li{margin-bottom:8px}
 section.caja{max-width:900px;padding:16px}
 </style>
 </head>
@@ -134,54 +133,9 @@ section.caja{max-width:900px;padding:16px}
     <button id="btnEntrar" type="button">Entrar con Google (Gmail)</button>
     <button id="btnEntrarMs" type="button">Entrar con Microsoft (Hotmail, Outlook)</button>
   </div>
+  <p>La primera vez con Gmail, Google puede avisar que no verificó esta app: elige Continuar. Después marca todas las casillas de permisos, para que funcionen el correo y los contactos.</p>
   <p><a href="presentacion.html" target="_blank" rel="noopener">Qué es Accesiblemail</a></p>
   <p><a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a></p>
-
-  <h3>ID de cliente de Google</h3>
-  <p>Solo hace falta para Gmail. Este código se obtiene una sola vez en Google Cloud (ver la guía más abajo). Si ya está guardado, no hace falta tocarlo.</p>
-  <div class="campo">
-    <label for="inpCliente">ID de cliente (termina en .apps.googleusercontent.com)</label>
-    <input id="inpCliente" type="text" autocomplete="off" spellcheck="false">
-  </div>
-  <button id="btnGuardarCliente" type="button" class="sec">Guardar ID de cliente</button>
-
-  <div id="guia">
-    <h3>Guía de configuración en Google Cloud (se hace una sola vez)</h3>
-    <p>Antes de empezar: la app tiene que estar publicada en una dirección web (por ejemplo GitHub Pages). Abrir el archivo directamente desde la carpeta sirve para leer esta guía, pero Google no permite iniciar sesión desde ahí.</p>
-    <h4>Paso 1. Crear el proyecto</h4>
-    <ol>
-      <li>Entra a console.cloud.google.com con tu cuenta de Gmail y acepta las condiciones si las pide.</li>
-      <li>Busca el botón del selector de proyectos (cerca del inicio de la página; suele decir «Seleccionar un proyecto») y elige «Proyecto nuevo».</li>
-      <li>Ponle de nombre «Accesiblemail», deja la organización como está y pulsa «Crear». Espera unos segundos y asegúrate de que quede seleccionado.</li>
-    </ol>
-    <h4>Paso 2. Activar las dos interfaces que usa la app</h4>
-    <ol>
-      <li>En el cuadro de búsqueda de la consola escribe «Gmail API», abre el resultado y pulsa «Habilitar».</li>
-      <li>Repite con «People API» (son los contactos de Google) y pulsa «Habilitar».</li>
-    </ol>
-    <h4>Paso 3. Pantalla de permisos (Google Auth Platform)</h4>
-    <ol>
-      <li>Busca «Google Auth Platform» (en algunas versiones se llama «Pantalla de consentimiento de OAuth») y pulsa «Comenzar».</li>
-      <li>Nombre de la app: Accesiblemail. Correo de asistencia: tu Gmail. Siguiente.</li>
-      <li>Público o Audiencia: elige «Externo». Siguiente.</li>
-      <li>Información de contacto: tu Gmail. Acepta la política de datos de usuario y pulsa «Crear».</li>
-      <li>Ve a la sección «Público» o «Audiencia», busca «Usuarios de prueba» y agrega tu Gmail. Más adelante podrás agregar aquí la cuenta del colegio y a otras personas (hasta 100).</li>
-    </ol>
-    <h4>Paso 4. Crear el ID de cliente</h4>
-    <ol>
-      <li>Ve a la sección «Clientes» y pulsa «Crear cliente».</li>
-      <li>Tipo de aplicación: «Aplicación web». Nombre: Accesiblemail web.</li>
-      <li>En «Orígenes autorizados de JavaScript» pulsa «Agregar URI» y escribe la dirección de la página sin carpetas, por ejemplo: https://solucionesaccesibles.app</li>
-      <li>No hace falta llenar «URI de redireccionamiento». Pulsa «Crear».</li>
-      <li>Aparecerá el «ID de cliente». Cópialo y pégalo en el campo de arriba de esta página. (No necesitas el «secreto del cliente».)</li>
-    </ol>
-    <h4>Paso 5. Primer inicio de sesión</h4>
-    <ol>
-      <li>Pulsa «Entrar con Google». Se abre una ventana emergente de Google; si el navegador la bloquea, permite las ventanas emergentes para esta página.</li>
-      <li>Google mostrará el aviso «Google no verificó esta app». Es normal porque la app es tuya: pulsa «Continuar».</li>
-      <li>Muy importante: en la lista de permisos, marca todas las casillas (o «Seleccionar todo»). Si falta el permiso de Gmail o de contactos, la app te avisará.</li>
-    </ol>
-  </div>
 </section>
 
 <!-- ============ APLICACIÓN ============ -->
@@ -432,7 +386,7 @@ section.caja{max-width:900px;padding:16px}
 "use strict";
 /* ===================== CONFIGURACIÓN ===================== */
 // Si pegas aquí tu ID de cliente, las personas con quienes compartas la app no tendrán que escribirlo.
-const ID_CLIENTE_PREDETERMINADO = "1098006855245-2kt3ha9qlggttt995daskvduhd5aga3j.apps.googleusercontent.com";
+const ID_CLIENTE_GOOGLE = "1098006855245-2kt3ha9qlggttt995daskvduhd5aga3j.apps.googleusercontent.com";
 const PERMISOS = [
   "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/contacts",
@@ -551,11 +505,6 @@ function itemsCuentas(){
 }
 
 /* ===================== AUTENTICACIÓN ===================== */
-function idCliente(){
-  try { return localStorage.getItem("idCliente") || ID_CLIENTE_PREDETERMINADO; }
-  catch(e){ return ID_CLIENTE_PREDETERMINADO; }
-}
-
 function esperarGoogle(){
   return new Promise((ok, mal) => {
     let n = 0;
@@ -567,16 +516,13 @@ function esperarGoogle(){
 }
 
 async function prepararCliente(){
-  const id = idCliente();
-  $("inpCliente").value = id;
-  if (!id){ $("msgInicio").textContent = "Primero guarda tu ID de cliente de Google (ver la guía más abajo)."; return; }
   if (location.protocol === "file:"){
-    $("msgInicio").textContent = "Estás abriendo el archivo desde la computadora. Para iniciar sesión, la app debe abrirse desde su dirección web (por ejemplo GitHub Pages).";
+    $("msgInicio").textContent = "Estás abriendo el archivo desde la computadora. Para iniciar sesión, la app debe abrirse desde su dirección web (solucionesaccesibles.app/accesiblemail).";
     return;
   }
   await esperarGoogle();
   clienteToken = google.accounts.oauth2.initTokenClient({
-    client_id: id,
+    client_id: ID_CLIENTE_GOOGLE,
     scope: PERMISOS.join(" "),
     callback: recibirToken,
     error_callback: e => {
@@ -603,12 +549,6 @@ function recibirToken(resp){
 }
 
 function entrar(){
-  if ($("btnEntrar").textContent === "Volver al correo" && sesionViva(token)){
-    restaurarInicio();
-    $("inicio").hidden = true; $("app").hidden = false;
-    seleccionar(indiceActual(), true);
-    return;
-  }
   restaurarInicio();
   otraCuenta = false;
   entrarGoogle({prompt: ""});
@@ -2175,7 +2115,7 @@ async function preguntarVaciar(){
 function pedirPermisoBorrar(){
   return new Promise((ok, mal) => {
     google.accounts.oauth2.initTokenClient({
-      client_id: idCliente(), scope: PERMISO_BORRAR, login_hint: miCorreo,
+      client_id: ID_CLIENTE_GOOGLE, scope: PERMISO_BORRAR, login_hint: miCorreo,
       callback: resp => {
         if (resp.error || !google.accounts.oauth2.hasGrantedAllScopes(resp, PERMISO_BORRAR)) mal(new Error("No se concedió el permiso para borrar definitivamente."));
         else ok(resp.access_token);
@@ -3074,14 +3014,6 @@ function abrirAyuda(){ $("dlgAyuda").showModal(); $("btnCerrarAyuda").focus(); }
 
 $("btnEntrar").addEventListener("click", entrar);
 $("btnEntrarMs").addEventListener("click", () => entrarMs());
-$("btnGuardarCliente").addEventListener("click", () => {
-  const v = $("inpCliente").value.trim();
-  if (v && !/\.apps\.googleusercontent\.com$/.test(v)){ anunciar("Ese código no parece un ID de cliente: debe terminar en .apps.googleusercontent.com"); return; }
-  try { localStorage.setItem("idCliente", v); } catch(e){}
-  clienteToken = null;
-  anunciar(v ? "ID de cliente guardado." : "ID de cliente borrado.");
-  prepararCliente().catch(e => anunciar(errorTexto(e)));
-});
 $("btnCerrarAyuda").addEventListener("click", () => $("dlgAyuda").close());
 $("btnMas").addEventListener("click", cargarMas);
 $("btnVolver").addEventListener("click", volverALista);
@@ -3160,13 +3092,6 @@ function ponerCantidad(n){
 function requiereSesion(f){ return () => { if (!token){ anunciar("Primero inicia sesión."); return; } f(); }; }
 function irCarpeta(id, nombre){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); abrirCarpeta({id, nombre, q: ""}, true); }); }
 function enCorreo(f){ return requiereSesion(() => { if (!$("vistaContactos").hidden) volverAlCorreo(); f(); }); }
-function abrirAjustes(){
-  $("app").hidden = true; $("vistaContactos").hidden = true; $("inicio").hidden = false;
-  $("tituloInicio").textContent = "Ajustes";
-  $("msgInicio").textContent = token ? "Ya iniciaste sesión. Para volver al correo pulsa Volver al correo." : "Elige con qué cuenta quieres entrar.";
-  if (token){ $("btnEntrar").textContent = "Volver al correo"; $("btnEntrarMs").hidden = true; $("cuentasInicio").hidden = true; }
-  $("inpCliente").focus();
-}
 function acercaDe(){
   anunciar("Accesiblemail, cliente de correo ligero y accesible. Soluciones Accesibles. Lee tu correo de Gmail, Hotmail y Outlook en línea, sin descargarlo a la computadora. Contacto: solucionesaccesibles@hotmail.com");
 }
@@ -3193,7 +3118,6 @@ const MENUS = [
     "-",
     {t: "Cambiar de cuenta", sub: itemsCuentas},
     {t: "Firma", f: requiereSesion(() => abrirFirma())},
-    {t: "Ajustes", f: abrirAjustes},
     {t: "Instalar Accesiblemail en la computadora", f: () => instalarApp()},
     {t: "Cerrar sesión", f: requiereSesion(() => salir())}
   ]},
