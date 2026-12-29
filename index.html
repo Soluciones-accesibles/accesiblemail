@@ -3607,17 +3607,26 @@ function contextoEn(lista, ev){
 });
 
 /* ===================== VENTANA AMPLIADA ===================== */
-// En ventana propia (acceso directo con «Abrir como ventana») ocupa toda la pantalla al abrir.
+// En ventana propia (app instalada o acceso directo con «Abrir como ventana») ocupa toda la pantalla al abrir.
 // En una pestaña normal el navegador no lo permite y esto no hace nada. Solo una vez por ventana, para respetar cambios posteriores.
 (function(){
-  try {
-    if (sessionStorage.getItem("ampliada")) return;
-    sessionStorage.setItem("ampliada", "1");
-    if (matchMedia("(display-mode: browser)").matches) return;
-    if (outerWidth >= screen.availWidth && outerHeight >= screen.availHeight) return;
-    moveTo(screen.availLeft || 0, screen.availTop || 0);
-    resizeTo(screen.availWidth, screen.availHeight);
-  } catch(e){}
+  const enPestana = matchMedia("(display-mode: browser)");
+  function ampliar(){
+    try {
+      if (enPestana.matches || sessionStorage.getItem("ampliada-ventana")) return;
+      sessionStorage.setItem("ampliada-ventana", "1");
+      const hacer = () => {
+        if (outerWidth >= screen.availWidth && outerHeight >= screen.availHeight) return;
+        moveTo(screen.availLeft || 0, screen.availTop || 0);
+        resizeTo(screen.availWidth, screen.availHeight);
+      };
+      hacer();
+      setTimeout(hacer, 600); // Windows puede acomodar la ventana después de abrirla y deshacer el primer intento
+    } catch(e){}
+  }
+  ampliar();
+  // Al instalar, el navegador pasa la pestaña abierta a la ventana nueva sin volver a cargarla.
+  enPestana.addEventListener("change", () => setTimeout(ampliar, 300));
 })();
 
 /* ===================== INICIO ===================== */
